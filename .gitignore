@@ -1,0 +1,10 @@
+node_modules/
+.eve/
+.output/
+.env
+.env.*
+!.env.example
+*.log
+/state/
+/faultkit/out/
+.DS_Store
