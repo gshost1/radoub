@@ -3,7 +3,6 @@ node_modules/
 .output/
 .env
 .env.*
-!.env.example
 *.log
 /state/
 /faultkit/out/

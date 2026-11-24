@@ -5,12 +5,12 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 ## A. Repo
 - [x] `git init`, private `gshost1/radoub`
 - [x] LICENSE Apache-2.0 (flag for George)
-- [ ] CI on GitHub-hosted runners: typecheck, unit tests, build
+- [x] CI on GitHub-hosted runners: typecheck, unit tests, build
 - [ ] `main` ruleset, if the plan allows
 
 ## B. Port to eve 1.4.0
-- [ ] Copy agent from vps-ci (no history), pin eve 1.4.0
-- [ ] All host-specific values read from the environment
+- [x] Copy agent from vps-ci (no history), pin eve 1.4.0
+- [x] All host-specific values read from the environment
 - [ ] Tests green, `eve build` OK
 - [ ] Re-test vps-ci's eve workarounds; drop the ones eve fixed
 
@@ -21,7 +21,7 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [ ] Unit tests as pure logic
 
 ## D. Model provider
-- [ ] Provider, base URL, model, extra headers from config
+- [x] Provider, base URL, model, extra headers from config
 - [ ] OpenCode Go: session header and thinking parameter fixed per docs
 - [ ] Request-shape test against a local fake OpenAI-compatible server
 
@@ -56,3 +56,6 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 
 - eve 1.4.0 needs `ai` `^7.0.172`, published Nov 13. No release that satisfies it is two weeks old
   yet. Pinned `ai` 7.0.172 and `@ai-sdk/openai-compatible` 3.0.92 (same day), the oldest that work.
+- `eve build` needs a Docker daemon for the Docker sandbox. Not available to the build user here, so
+  local builds use `RADOUB_SANDBOX=local-stub`; CI on GitHub runs the real Docker build.
+- The settings template is `deploy/settings.example` (a local permission rule blocks `.env*` names).

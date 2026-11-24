@@ -1,0 +1,92 @@
+// Host-side git: fetch the failing commit and push fix commits. The sandbox never sees a token.
+import { execFile } from "node:child_process";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+import { botIdentity, github, stateDir } from "./config.ts";
+import { gitAuthEnv } from "./github.ts";
+
+const exec = promisify(execFile);
+
+export function workDir(address: string): string {
+  return join(stateDir(), "work", address.replace(/[^A-Za-z0-9._-]/g, "_"));
+}
+
+export async function git(
+  cwd: string,
+  args: string[],
+  opts: { env?: Record<string, string>; input?: string } = {},
+): Promise<string> {
+  const child = exec("git", args, {
+    cwd,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...opts.env },
+    maxBuffer: 256 * 1024 * 1024,
+    encoding: "buffer",
+  });
+  if (opts.input !== undefined) {
+    child.child.stdin?.end(opts.input);
+  }
+  const { stdout } = await child;
+  return stdout.toString("utf8").trim();
+}
+
+/**
+ * Shallow-fetches `sha` (plus `alsoFetch`, e.g. the last green commit, so the sandbox can diff
+ * against it) into a fresh work dir and returns a tar.gz of the tree with its .git.
+ */
+export async function fetchCommit(
+  address: string,
+  repo: string,
+  sha: string,
+  branch: string,
+  alsoFetch: string[] = [],
+): Promise<Buffer> {
+  const dir = workDir(address);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  await git(dir, ["init", "-q"]);
+  await git(dir, ["remote", "add", "origin", `${github().webUrl}/${repo}.git`]);
+  await git(dir, ["fetch", "-q", "--depth=50", "origin", sha, ...alsoFetch], { env: await gitAuthEnv(repo) });
+  await git(dir, ["checkout", "-q", "-B", branch, sha]);
+  const { stdout } = await exec("tar", ["-czf", "-", "-C", dir, "."], {
+    encoding: "buffer",
+    maxBuffer: 1024 * 1024 * 1024,
+  });
+  return stdout;
+}
+
+export async function remoteTip(dir: string, repo: string, branch: string): Promise<string | null> {
+  const out = await git(dir, ["ls-remote", "origin", `refs/heads/${branch}`], { env: await gitAuthEnv(repo) });
+  return out ? out.split(/\s+/)[0]! : null;
+}
+
+/** Applies `patch` on top of `expectedTip` and pushes it as a new commit. Never forces. */
+export async function commitAndPush(opts: {
+  address: string;
+  repo: string;
+  branch: string;
+  expectedTip: string;
+  patch: string;
+  message: string;
+}): Promise<string> {
+  const dir = workDir(opts.address);
+  const auth = await gitAuthEnv(opts.repo);
+  const tip = await remoteTip(dir, opts.repo, opts.branch);
+  if (tip !== opts.expectedTip) {
+    throw new Error(
+      `Branch ${opts.branch} moved (expected ${opts.expectedTip.slice(0, 7)}, found ${tip?.slice(0, 7) ?? "none"}). Not pushing; report instead.`,
+    );
+  }
+  await git(dir, ["fetch", "-q", "--depth=50", "origin", opts.expectedTip], { env: auth });
+  await git(dir, ["checkout", "-q", "-f", "-B", opts.branch, opts.expectedTip]);
+  await git(dir, ["clean", "-qfdx"]);
+  await git(dir, ["apply", "--index", "--whitespace=nowarn", "-"], { input: opts.patch });
+  const bot = botIdentity();
+  const identity = ["-c", `user.name=${bot.name}`, "-c", `user.email=${bot.email}`];
+  await git(dir, [...identity, "commit", "-q", "-F", "-"], { input: opts.message });
+  const sha = await git(dir, ["rev-parse", "HEAD"]);
+  // A plain refspec push: the server rejects anything that is not a fast-forward.
+  await git(dir, ["push", "-q", "origin", `HEAD:refs/heads/${opts.branch}`], { env: auth });
+  return sha;
+}

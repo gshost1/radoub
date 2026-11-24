@@ -1,0 +1,47 @@
+# Every setting radoub reads from its environment. Copy to a file outside the repo and fill it in.
+# No secret value belongs in this file: keys are read from files named here.
+
+# --- Scope -------------------------------------------------------------------
+# The GitHub account whose repositories the agent may act on. Runs by anyone else are ignored.
+RADOUB_OWNER=
+# The repository that receives report issues. Must belong to RADOUB_OWNER.
+RADOUB_REPORT_REPO=
+
+# --- GitHub App --------------------------------------------------------------
+RADOUB_GITHUB_APP_ID=
+RADOUB_GITHUB_APP_SLUG=
+# Path to the App's private key file (mode 0600, readable by the agent user only).
+RADOUB_GITHUB_APP_PRIVATE_KEY_PATH=
+# Optional. The commit email of fix commits. Default: <slug>[bot]@users.noreply.github.com
+#RADOUB_BOT_EMAIL=
+
+# --- State -------------------------------------------------------------------
+# Where the agent keeps its run state, ledger and work trees. Default: ./state
+RADOUB_STATE_DIR=
+
+# --- Model -------------------------------------------------------------------
+# With RADOUB_MODEL_BASE_URL: an OpenAI-compatible endpoint. Without: an AI Gateway model id.
+RADOUB_MODEL=
+#RADOUB_MODEL_BASE_URL=
+#RADOUB_MODEL_PROVIDER=
+# Path to the provider key file (mode 0600).
+#RADOUB_MODEL_API_KEY_PATH=
+# JSON object of extra headers sent on every model request.
+#RADOUB_MODEL_HEADERS={}
+# Header that carries one stable id per session, and a prefix for that id.
+#RADOUB_MODEL_SESSION_HEADER=
+#RADOUB_MODEL_SESSION_PREFIX=
+# JSON object merged into every request body. A null value removes a field.
+#RADOUB_MODEL_BODY={}
+# One of: provider-default none minimal low medium high xhigh. Unset sends no reasoning setting.
+#RADOUB_MODEL_REASONING=
+#RADOUB_MODEL_CONTEXT_TOKENS=256000
+#RADOUB_MODEL_TIMEOUT_SECONDS=300
+
+# --- Poll --------------------------------------------------------------------
+#RADOUB_LOOKBACK_MINUTES=120
+#RADOUB_MAX_LOOKBACK_HOURS=72
+
+# --- Sandbox -----------------------------------------------------------------
+# docker (default) or local-stub. local-stub isolates nothing: tests and the fault kit only.
+#RADOUB_SANDBOX=docker

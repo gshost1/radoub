@@ -1,0 +1,43 @@
+import { defineTool } from "eve/tools";
+import { z } from "zod";
+
+import { botIdentity } from "../lib/config.ts";
+import { fetchCommit } from "../lib/git.ts";
+import { ensureHistory } from "../lib/history.ts";
+import { getRun } from "../lib/state.ts";
+
+export default defineTool({
+  description:
+    "Check out the failing commit into the sandbox, in the `repo` directory of the workspace (with git history, no credentials). Returns its absolute path. Run this before reading code or rerunning tests.",
+  inputSchema: z.object({ run: z.string().describe("The run id from the task message") }),
+  async execute({ run: address }, ctx) {
+    const run = getRun(address);
+    const { lastGreen } = await ensureHistory(address).catch(() => ({ lastGreen: null }));
+    const tarball = await fetchCommit(address, run.repo, run.sha, run.branch, lastGreen ? [lastGreen.sha] : []);
+    const bot = botIdentity();
+    const sandbox = await ctx.getSandbox();
+    await sandbox.writeBinaryFile({ path: ".radoub/repo.tgz", content: new Uint8Array(tarball) });
+    const path = sandbox.resolvePath("repo");
+    const result = await sandbox.run({
+      command: [
+        "rm -rf repo && mkdir -p repo",
+        "tar -xzf .radoub/repo.tgz -C repo && rm .radoub/repo.tgz",
+        // The tarball keeps the host's file owner, which git would otherwise refuse to trust.
+        `git config --global --add safe.directory '${path}'`,
+        "cd repo",
+        `git config user.name '${bot.name}' && git config user.email '${bot.email}'`,
+        "git remote remove origin",
+        "git log --oneline -3",
+      ].join(" && "),
+    });
+    if (result.exitCode !== 0) throw new Error(result.stderr.slice(-2000));
+    return {
+      path,
+      branch: run.branch,
+      sha: run.sha,
+      recentCommits: result.stdout.trim(),
+      lastGreenSha: lastGreen?.sha ?? null,
+      ...(lastGreen ? { changedSinceGreen: `git log --oneline ${lastGreen.sha}..HEAD; git diff --stat ${lastGreen.sha} HEAD` } : {}),
+    };
+  },
+});
