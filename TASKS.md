@@ -22,8 +22,8 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 
 ## D. Model provider
 - [x] Provider, base URL, model, extra headers from config
-- [ ] OpenCode Go: session header and thinking parameter fixed per docs
-- [ ] Request-shape test against a local fake OpenAI-compatible server
+- [x] OpenCode Go: session header and thinking parameter fixed per docs
+- [x] Request-shape test against a local fake OpenAI-compatible server
 
 ## E. Fault kit
 - [ ] Scripted mock model server and runner, usable against any eve agent

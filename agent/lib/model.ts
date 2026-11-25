@@ -117,6 +117,12 @@ export function requestHeaders(endpoint: NonNullable<ModelConfig["endpoint"]>, s
   return { ...endpoint.headers, [endpoint.sessionHeader]: sessionRoutingId(endpoint.sessionPrefix, sessionId) };
 }
 
+/** The client name to lead the user agent with, so the provider sees more than a bare SDK string. */
+export function userAgent(endpoint: NonNullable<ModelConfig["endpoint"]>, sdk: string | null): string {
+  const own = endpoint.headers["user-agent"] ?? "radoub";
+  return sdk && !sdk.startsWith(own) ? `${own} ${sdk}` : own;
+}
+
 /** Applies RADOUB_MODEL_BODY to the body the SDK built. A `null` value removes the field. */
 export function applyBodyOverrides(body: Record<string, unknown>, overrides: Record<string, unknown>): Record<string, unknown> {
   const out = { ...body };

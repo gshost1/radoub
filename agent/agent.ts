@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
 
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { defineAgent, defineDynamic } from "eve";
 
-import { applyBodyOverrides, parseModelConfig, requestHeaders, type ModelConfig } from "./lib/model.ts";
-import { observedFetch } from "./lib/observe.ts";
+import { parseModelConfig, type ModelConfig } from "./lib/model.ts";
+import { buildModel } from "./lib/provider.ts";
 
 let cached: ModelConfig | undefined;
 
@@ -22,20 +21,7 @@ export default defineAgent({
       modelContextWindowTokens: config.contextTokens,
       ...(config.reasoning ? { reasoning: config.reasoning } : {}),
     };
-    const { endpoint } = config;
-    if (!endpoint) return { model: config.model, ...selection };
-    const provider = createOpenAICompatible({
-      name: endpoint.provider,
-      baseURL: endpoint.baseUrl,
-      apiKey: endpoint.apiKey,
-      headers: requestHeaders(endpoint, ctx.session.id),
-      includeUsage: true,
-      // Aborts a request the provider leaves hanging (eve then sees a failed model call), and
-      // records each answer's HTTP status for the outage breaker.
-      fetch: observedFetch(ctx.session.id, config.timeoutMs),
-      transformRequestBody: (body) => applyBodyOverrides(body, endpoint.body),
-    });
-    return { model: provider(config.model), ...selection };
+    return { model: buildModel(config, ctx.session.id), ...selection };
   }),
   // Compact well below the window so the context resent on every call stays small.
   compaction: { threshold: 0.6 },

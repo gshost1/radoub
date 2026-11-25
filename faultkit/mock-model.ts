@@ -126,7 +126,8 @@ async function answer(request: ModelRequest, reply: Reply, res: ServerResponse):
   const usage = reply.usage ?? { prompt_tokens: 100, completion_tokens: 10 };
   const usageBody = { ...usage, total_tokens: usage.prompt_tokens + usage.completion_tokens };
 
-  if (request.body.stream === false) {
+  // Streaming is opt-in in the chat completions API: no `stream` field means one JSON answer.
+  if (request.body.stream !== true) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
       JSON.stringify({
