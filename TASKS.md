@@ -40,9 +40,9 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [ ] Script generates README tables from ledger and fault-kit results
 
 ## G. Guardrails
-- [ ] Hold weakened-test diffs and unverified fixes for approval
-- [ ] Attempt cap per branch
-- [ ] Sandbox CPU, memory and network limits
+- [x] Hold weakened-test diffs and unverified fixes for approval
+- [x] Attempt cap per branch
+- [x] Sandbox CPU, memory and network limits
 - [x] Kill-switch file
 
 ## H. README
@@ -66,3 +66,7 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - eve's failure events carry no HTTP status. radoub records the status in its own fetch wrapper.
 - Merging PRs is denied to this session (`gh pr merge`). PRs are stacked; merging is on George.
 - Not done: a pushed fix whose CI result never arrives keeps its previous ledger line.
+- The network limit needs root once: `deploy/provision.sh` creates the sandbox network and firewall
+  rules. Not run here (no root). The CPU, memory and process limits are checked on a real Docker
+  daemon in CI (`scripts/docker-limits-check.ts`).
+- `deploy/` is written but untested: no root and no Docker on the build machine.

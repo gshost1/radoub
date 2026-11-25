@@ -6,8 +6,8 @@ set -euo pipefail
 run="${1:?run id, as shown in the report}"
 decision="${2:?approve or deny}"
 note="${3:-}"
-state="${RADOUB_STATE_DIR:?set RADOUB_STATE_DIR to the agent's state directory}"
-port="${PORT:-3000}"
+state="${RADOUB_STATE_DIR:?set RADOUB_STATE_DIR to the state directory of the agent}"
+port="${RADOUB_PORT:-3100}"
 body=$(RUN="$run" DECISION="$decision" NOTE="$note" node -e '
   const out = { run: process.env.RUN, decision: process.env.DECISION };
   if (process.env.NOTE) out.note = process.env.NOTE;
