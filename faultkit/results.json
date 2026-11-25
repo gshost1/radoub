@@ -1,0 +1,124 @@
+{
+  "date": "2026-11-25T00:28:03.594Z",
+  "eveVersion": "1.4.0",
+  "stubs": {
+    "note": "Every scenario ran against stubs. Nothing here was tested against Docker, real GitHub or a real model.",
+    "sandbox": "host processes with no isolation (RADOUB_SANDBOX=local-stub), not Docker",
+    "github": "local stand-in: HTTP server for the REST calls, bare git repo behind file://",
+    "model": "scripted mock of an OpenAI-compatible endpoint",
+    "list": [
+      {
+        "what": "sandbox",
+        "with": "host processes in a temp directory, no isolation (RADOUB_SANDBOX=local-stub), not Docker"
+      },
+      {
+        "what": "github",
+        "with": "local stand-in: an HTTP server for the REST calls and a bare git repo behind file://"
+      },
+      {
+        "what": "model",
+        "with": "scripted mock of an OpenAI-compatible endpoint; no real model was called"
+      }
+    ]
+  },
+  "complete": true,
+  "totals": {
+    "scenarios": 1,
+    "passed": 1,
+    "failed": 0,
+    "checks": 11,
+    "checksFailed": 0
+  },
+  "durationMs": 5867,
+  "scenarios": [
+    {
+      "name": "baseline",
+      "title": "No fault: fix pushed, report written, green CI recorded",
+      "fault": "none",
+      "invariants": [
+        "the fix is pushed once and the report written",
+        "a green CI run on the fix commit is recorded as fix-green and closes the issue",
+        "one report per run",
+        "no fix pushed twice",
+        "every dispatched run reached an outcome"
+      ],
+      "ok": true,
+      "checks": [
+        {
+          "name": "the poll dispatches the red run",
+          "ok": true,
+          "detail": "{\"mode\":\"all\",\"dispatched\":[\"acme/widgets#2000.1\"],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-24T22:28:06.381Z\"}"
+        },
+        {
+          "name": "one fix commit on the branch",
+          "ok": true,
+          "detail": "remote feature: bf1d2fc <- 92fd24e <- 4e5a5ea"
+        },
+        {
+          "name": "the fix is the right one",
+          "ok": true,
+          "detail": "sum.sh adds at the branch tip"
+        },
+        {
+          "name": "the report is the model's, not an agent-error",
+          "ok": true,
+          "detail": "labels: ci-failure,verified-locally"
+        },
+        {
+          "name": "the issue is open while CI on the fix is pending",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "the issue is closed and labelled fix-green",
+          "ok": true,
+          "detail": "state closed, labels ci-failure,verified-locally,fix-green"
+        },
+        {
+          "name": "the ledger's last line for the run is fix-green",
+          "ok": true,
+          "detail": "fix-green"
+        },
+        {
+          "name": "one session did all of it",
+          "ok": true,
+          "detail": "1 session(s) at the model"
+        },
+        {
+          "name": "shared: one report per run",
+          "ok": true,
+          "detail": "1 run(s), each with exactly one report issue"
+        },
+        {
+          "name": "shared: no fix pushed twice",
+          "ok": true,
+          "detail": "1 fix commit(s) in the remote, each marker once, same as state.json"
+        },
+        {
+          "name": "shared: every dispatched run reached an outcome",
+          "ok": true,
+          "detail": "acme/widgets#2000.1: fix-green"
+        }
+      ],
+      "stubs": [
+        {
+          "what": "sandbox",
+          "with": "host processes in a temp directory, no isolation (RADOUB_SANDBOX=local-stub), not Docker"
+        },
+        {
+          "what": "github",
+          "with": "local stand-in: an HTTP server for the REST calls and a bare git repo behind file://"
+        },
+        {
+          "what": "model",
+          "with": "scripted mock of an OpenAI-compatible endpoint; no real model was called"
+        }
+      ],
+      "ranAgainstStubs": true,
+      "durationMs": 5864,
+      "eveVersion": "1.4.0",
+      "startedAt": "2026-11-25T00:28:03.596Z",
+      "notes": {}
+    }
+  ]
+}
