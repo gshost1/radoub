@@ -67,10 +67,30 @@ These are checks in code, not instructions to the model.
 
 ## Fault kit
 
-`faultkit/` runs a built eve agent against a scripted mock model server, injects one fault per scenario, and checks invariants. The mock model (`mock-model.ts`) and the process control (`agent-process.ts`) work for any eve agent; `faultkit/radoub/` is the first user.
+`faultkit/` runs a built eve agent against a scripted mock model server, injects one fault per scenario, and checks invariants. The mock model (`mock-model.ts`), the process control (`agent-process.ts`) and the scenario runner (`scenario.ts`) work for any eve agent; `faultkit/radoub/` is the first user.
+
+Every scenario also checks three things: each run has exactly one report, no fix commit exists twice, and every dispatched run reached an outcome. The last two rows are not faults: they check that the approval hold holds.
+
+Writing the scenarios found two bugs in radoub itself, both fixed: a red run listed twice in one answer from GitHub was never dispatched, and a kill between the push and its record lost the fix.
 
 <!-- generated:faultkit:start -->
-Not run yet.
+11 of 11 scenarios pass, run 2026-11-25 on eve 1.4.0.
+
+| Scenario | Fault injected | Result | Checks passed |
+|---|---|---|---:|
+| `baseline` | none | pass | 11/11 |
+| `kill9-mid-model-call` | the agent process gets SIGKILL mid-turn, while it waits for the model's answer; it is started again on the same durable state | pass | 9/9 |
+| `kill9-after-push` | the agent process gets SIGKILL after the fix commit reached the remote and before the model's next answer; it is started again | pass | 10/10 |
+| `kill9-during-push` | the agent process gets SIGKILL as soon as the fix commit is in the remote, with nothing held back: push_fix may not have recorded the push yet, and eve runs the tool call again after the restart | pass | 9/9 |
+| `stream-cut` | every answer that would call push_fix is cut mid-stream (half a tool call sent, then the connection dropped), more often than eve retries | pass | 9/9 |
+| `rate-limit-during-compaction` | the model reports a prompt far past the context window, which makes eve compact; the compaction (summary) request is answered 429 more often than eve retries | pass | 9/9 |
+| `auth-403` | the model endpoint answers 403 to every request; a second red run arrives meanwhile; later the endpoint works again | pass | 19/19 |
+| `upstream-hang` | after the fix is pushed, every model request is accepted and left unanswered past RADOUB_MODEL_TIMEOUT_SECONDS, more often than eve retries; then the model answers again | pass | 9/9 |
+| `duplicate-delivery` | the run is listed twice in one GitHub answer, two polls run at the same moment, a later poll sees it again, and so does a poll after a restart | pass | 10/10 |
+| `approval-unverified-approve` | not a fault: the model has a fix it could not rerun (a macOS job). The guardrail must hold it until the operator approves that patch | pass | 11/11 |
+| `approval-weakened-test-deny` | not a fault: the model 'fixes' the red run by making the test unable to fail and calls it verified. The guardrail must hold it, and a denial must stick | pass | 9/9 |
+
+Every scenario ran against stand-ins, not the real services. sandbox: host processes with no isolation (RADOUB_SANDBOX=local-stub), not Docker; github: local stand-in: HTTP server for the REST calls, bare git repo behind file://; model: scripted mock of an OpenAI-compatible endpoint; list: [object Object],[object Object],[object Object].
 <!-- generated:faultkit:end -->
 
 Run it: `npm ci && npm run build:stub && npm run faultkit`. Results go to `faultkit/results.json`.

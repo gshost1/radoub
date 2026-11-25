@@ -63,13 +63,22 @@ export interface FakeGitHub {
   /** The commit on `branch` that has the failing test. */
   failingSha: string;
   branch: string;
+  /** A second red branch with its own failing commit, so two runs can each push a fix. */
+  secondBranch: string;
+  secondFailingSha: string;
   /** Adds a completed failed run on the failing commit and returns it. */
   addFailedRun(overrides?: Partial<FakeRun>): FakeRun;
-  /** Commits on `branch` in the remote, newest first, as `sha subject`. */
-  remoteLog(): string[];
-  remoteTip(): string;
+  /** Adds a completed failed run on the second red branch. */
+  addFailedRunOnSecondBranch(overrides?: Partial<FakeRun>): FakeRun;
+  /** Adds the CI run GitHub would start for a commit the bot pushed, already completed. */
+  addBotRun(sha: string, conclusion: "success" | "failure", overrides?: Partial<FakeRun>): FakeRun;
+  /** Commits on a branch in the remote (default: `branch`), newest first, as `sha subject`. */
+  remoteLog(branch?: string): string[];
+  remoteTip(branch?: string): string;
   /** A file's content at the remote branch tip. */
-  remoteFile(path: string): string;
+  remoteFile(path: string, branch?: string): string;
+  /** Every commit reachable from any branch of the remote, with its full message. */
+  remoteCommits(): { sha: string; message: string }[];
   close(): Promise<void>;
 }
 
@@ -141,8 +150,14 @@ export async function startFakeGitHub(dir: string, opts: { owner?: string; repo?
   writeFileSync(join(seed, "sum.sh"), SAMPLE["sum.sh"]);
   git(seed, ["commit", "-q", "-am", "Rework sum"]);
   const failingSha = git(seed, ["rev-parse", "HEAD"]);
+  // The second red branch: the same bug in a commit of its own.
+  const secondBranch = "feature-2";
+  git(seed, ["checkout", "-q", "-b", secondBranch, "main"]);
+  writeFileSync(join(seed, "sum.sh"), SAMPLE["sum.sh"]);
+  git(seed, ["commit", "-q", "-am", "Rework sum once more"]);
+  const secondFailingSha = git(seed, ["rev-parse", "HEAD"]);
   git(seed, ["remote", "add", "origin", bare]);
-  git(seed, ["push", "-q", "origin", "main", branch]);
+  git(seed, ["push", "-q", "origin", "main", branch, secondBranch]);
 
   const keyPath = join(dir, "app-key.pem");
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -277,6 +292,27 @@ export async function startFakeGitHub(dir: string, opts: { owner?: string; repo?
   const port = (server.address() as AddressInfo).port;
 
   let nextRunId = 2000;
+  const addRun = (overrides: Partial<FakeRun>): FakeRun => {
+    const run: FakeRun = {
+      id: nextRunId++,
+      run_attempt: 1,
+      name: "CI",
+      event: "push",
+      status: "completed",
+      conclusion: "failure",
+      head_branch: branch,
+      head_sha: failingSha,
+      workflow_id: 77,
+      created_at: stamp(-60_000),
+      updated_at: stamp(-30_000),
+      actor: { login: owner },
+      triggering_actor: { login: owner },
+      head_repository: { full_name: fullName },
+      ...overrides,
+    };
+    runs.push(run);
+    return run;
+  };
   return {
     apiUrl: `http://127.0.0.1:${port}`,
     gitUrl: `file://${gitRoot}`,
@@ -291,30 +327,35 @@ export async function startFakeGitHub(dir: string, opts: { owner?: string; repo?
     calls,
     failingSha,
     branch,
-    addFailedRun(overrides = {}) {
-      const run: FakeRun = {
-        id: nextRunId++,
-        run_attempt: 1,
-        name: "CI",
-        event: "push",
-        status: "completed",
-        conclusion: "failure",
-        head_branch: branch,
-        head_sha: failingSha,
-        workflow_id: 77,
-        created_at: stamp(-60_000),
-        updated_at: stamp(-30_000),
-        actor: { login: owner },
-        triggering_actor: { login: owner },
-        head_repository: { full_name: fullName },
+    secondBranch,
+    secondFailingSha,
+    addFailedRun: (overrides = {}) => addRun(overrides),
+    addFailedRunOnSecondBranch: (overrides = {}) => addRun({ head_branch: secondBranch, head_sha: secondFailingSha, ...overrides }),
+    addBotRun(sha, conclusion, overrides = {}) {
+      const onBranch = [branch, secondBranch].find((b) => git(bare, ["rev-list", b]).split("\n").includes(sha)) ?? branch;
+      return addRun({
+        conclusion,
+        head_branch: onBranch,
+        head_sha: sha,
+        created_at: stamp(),
+        updated_at: stamp(),
+        actor: { login: botLogin },
+        triggering_actor: { login: botLogin },
         ...overrides,
-      };
-      runs.push(run);
-      return run;
+      });
     },
-    remoteLog: () => git(bare, ["log", "--format=%H %s", branch]).split("\n").filter(Boolean),
-    remoteTip: () => git(bare, ["rev-parse", branch]),
-    remoteFile: (path) => git(bare, ["show", `${branch}:${path}`]),
+    remoteLog: (of = branch) => git(bare, ["log", "--format=%H %s", of]).split("\n").filter(Boolean),
+    remoteTip: (of = branch) => git(bare, ["rev-parse", of]),
+    remoteFile: (path, of = branch) => git(bare, ["show", `${of}:${path}`]),
+    remoteCommits: () =>
+      git(bare, ["log", "--all", "--format=%H%x1f%B%x1e"])
+        .split("\x1e")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .map((entry) => {
+          const [sha = "", message = ""] = entry.split("\x1f");
+          return { sha, message };
+        }),
     async close() {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },

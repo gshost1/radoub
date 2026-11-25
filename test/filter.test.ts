@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decide, type WorkflowRunEvent } from "../agent/lib/filter.ts";
+import { decide, supersededRuns, type WorkflowRunEvent } from "../agent/lib/filter.ts";
 
 const BOT = "radoub-test[bot]";
 
@@ -69,4 +69,23 @@ test("routes CI results on our own fix commits to the original session", () => {
 test("bot runs that are not our fixes are ignored", () => {
   const d = decide(event({ actor: { login: BOT }, triggering_actor: { login: BOT } }), { owner: "acme", botLogin: BOT, fixes: {} });
   assert.equal(d.kind, "ignore");
+});
+
+function listed(id: number, branch: string, createdAt: string): NonNullable<WorkflowRunEvent["workflow_run"]> {
+  return { id, event: "push", conclusion: "failure", head_branch: branch, head_sha: "a".repeat(40), workflow_id: 77, created_at: createdAt };
+}
+
+test("a newer run of the same workflow on the same branch replaces an older one", () => {
+  const old = supersededRuns([listed(2, "feature", "2026-01-01T00:02:00Z"), listed(1, "feature", "2026-01-01T00:01:00Z"), listed(3, "other", "2026-01-01T00:00:00Z")]);
+  assert.deepEqual([...old], [1]);
+});
+
+// GitHub can return one run on two pages when a new run lands between the page requests. A run
+// listed twice must not count as replaced by itself: it would never be investigated.
+test("a run listed twice is not replaced by its own duplicate", () => {
+  const run = listed(2000, "feature", "2026-01-01T00:01:00Z");
+  assert.deepEqual([...supersededRuns([run, { ...run }])], []);
+  // An older run under a duplicated newer one is still replaced.
+  const old = supersededRuns([run, { ...run }, listed(1999, "feature", "2026-01-01T00:00:00Z")]);
+  assert.deepEqual([...old], [1999]);
 });
