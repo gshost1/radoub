@@ -37,7 +37,7 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 
 ## F. Ledger
 - [x] `runs.jsonl`, one line per outcome, fixed outcome set (last line per run wins)
-- [ ] Script generates README tables from ledger and fault-kit results
+- [x] Script generates README tables from ledger and fault-kit results
 
 ## G. Guardrails
 - [x] Hold weakened-test diffs and unverified fixes for approval
@@ -46,7 +46,7 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [x] Kill-switch file
 
 ## H. README
-- [ ] README with generated tables
+- [x] README with generated tables
 
 ## I. Security
 - [ ] `/security-review`, findings fixed
