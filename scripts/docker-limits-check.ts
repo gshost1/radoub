@@ -31,9 +31,16 @@ try {
   assert.equal(host.PidsLimit, 128, "pids");
   const networks = Object.keys(JSON.parse(docker("inspect", "--format", "{{json .NetworkSettings.Networks}}", id)) as object);
   assert.deepEqual(networks, [network], "moved off the default bridge");
-  // The process cap holds: far more than 128 sleeps cannot all start.
-  const started = docker("exec", id, "sh", "-c", "n=0; for i in $(seq 1 400); do sleep 30 & n=$((n+1)); done 2>/dev/null; echo $(ls /proc | grep -c '^[0-9]')");
-  assert.ok(Number(started) <= 140, `process count ${started} stays near the cap`);
+  // The process cap holds: a shell that tries to start 400 sleeps is stopped by the kernel. The
+  // attempt itself may fail (that is the cap working), so its exit status is not checked; the
+  // count is read from the host side.
+  try {
+    docker("exec", id, "sh", "-c", "for i in $(seq 1 400); do sleep 30 & done; wait");
+  } catch {
+    // expected once the cap is hit
+  }
+  const pids = Number(docker("stats", "--no-stream", "--format", "{{.PIDs}}", id));
+  assert.ok(pids > 20 && pids <= 128, `process count ${pids} is held at the cap`);
   await assert.rejects(applyLimits("not-a-container", { cpus: 1, memoryMb: 256, pids: 64 }), /container id/);
   console.log("docker-limits-check: ok", JSON.stringify({ NanoCpus: host.NanoCpus, Memory: host.Memory, PidsLimit: host.PidsLimit, networks }));
 } finally {
