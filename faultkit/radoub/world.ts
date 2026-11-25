@@ -136,7 +136,9 @@ export interface WorldOptions {
 export function addressIn(request: ModelRequest): string | undefined {
   let address: string | undefined;
   for (const message of request.body.messages ?? []) {
-    if (message.role !== "user") continue;
+    // Not only user messages: after a compaction the task survives in the summary, which eve
+    // hands back as an assistant message.
+    if (message.role === "system") continue;
     const found = /^run: (\S+)$/m.exec(textOf(message));
     if (found) address = found[1];
   }
@@ -169,13 +171,41 @@ export function nextTool(request: ModelRequest): string | null {
 }
 
 /**
+ * True for eve's compaction request: no tools, and a system prompt that asks for a handoff summary
+ * of the transcript in the user message (measured on eve 1.4.0).
+ */
+export function isCompactionRequest(request: ModelRequest): boolean {
+  const system = request.body.messages?.find((m) => m.role === "system");
+  return (request.body.tools?.length ?? 0) === 0 && textOf(system).includes("CONTEXT CHECKPOINT COMPACTION");
+}
+
+const DONE_LINE = "Tools already called:";
+
+/** Tools the conversation has called: in its messages, in a transcript being summarised, or in an earlier summary. */
+function toolsDone(request: ModelRequest): Set<string> {
+  const done = new Set(toolsCalled(request));
+  for (const message of request.body.messages ?? []) {
+    const text = textOf(message);
+    for (const line of text.split("\n")) {
+      if (line.startsWith(DONE_LINE)) for (const name of line.slice(DONE_LINE.length).split(",")) if (name.trim()) done.add(name.trim());
+    }
+    if (isCompactionRequest(request)) for (const call of text.matchAll(/^Called (\w+) with /gm)) done.add(call[1]!);
+  }
+  return done;
+}
+
+/**
  * A model that does the job right: get the failure, check out, fix, push, report, and record the
  * CI result when told. It decides from the conversation in the request alone, so it gives the same
- * answer however often a request is repeated, and carries on correctly after a restart.
+ * answer however often a request is repeated, and carries on correctly after a restart. Asked to
+ * compact, it writes a summary that keeps what it needs to carry on: the run and the tools called.
  */
 export const fixer = ((request: ModelRequest): Reply => {
   const messages = request.body.messages ?? [];
   const address = addressIn(request);
+  if (isCompactionRequest(request)) {
+    return { text: `Handoff summary.\nrun: ${address ?? "unknown"}\n${DONE_LINE} ${[...toolsDone(request)].join(", ")}\nNext: continue with the remaining steps.` };
+  }
   if (!address) return { text: "There is no run in the task message." };
 
   // A CI result for a pushed fix: record it once.
@@ -199,7 +229,7 @@ export const fixer = ((request: ModelRequest): Reply => {
     };
   }
 
-  const called = new Set(toolsCalled(request));
+  const called = toolsDone(request);
   const step = STEPS.find((s) => !called.has(s.tool));
   if (!step) return { text: "Done." };
   return { toolCalls: [{ name: step.tool, args: step.args(address) }] };

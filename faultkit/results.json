@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-25T00:28:03.594Z",
+  "date": "2026-11-25T00:39:36.251Z",
   "eveVersion": "1.4.0",
   "stubs": {
     "note": "Every scenario ran against stubs. Nothing here was tested against Docker, real GitHub or a real model.",
@@ -21,23 +21,22 @@
       }
     ]
   },
-  "complete": true,
+  "complete": false,
   "totals": {
     "scenarios": 1,
     "passed": 1,
     "failed": 0,
-    "checks": 11,
+    "checks": 10,
     "checksFailed": 0
   },
-  "durationMs": 5867,
+  "durationMs": 8362,
   "scenarios": [
     {
-      "name": "baseline",
-      "title": "No fault: fix pushed, report written, green CI recorded",
-      "fault": "none",
+      "name": "duplicate-delivery",
+      "title": "The same red run delivered several times",
+      "fault": "the run is listed twice in one GitHub answer, two polls run at the same moment, a later poll sees it again, and so does a poll after a restart",
       "invariants": [
-        "the fix is pushed once and the report written",
-        "a green CI run on the fix commit is recorded as fix-green and closes the issue",
+        "one session, one push, one report",
         "one report per run",
         "no fix pushed twice",
         "every dispatched run reached an outcome"
@@ -45,14 +44,29 @@
       "ok": true,
       "checks": [
         {
-          "name": "the poll dispatches the red run",
+          "name": "the run was dispatched at most once by the kit's four polls",
           "ok": true,
-          "detail": "{\"mode\":\"all\",\"dispatched\":[\"acme/widgets#2000.1\"],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-24T22:28:06.381Z\"}"
+          "detail": "all:1 busy:0 all:0 all:0"
+        },
+        {
+          "name": "one run is recorded",
+          "ok": true,
+          "detail": "acme/widgets#2000.1"
+        },
+        {
+          "name": "one session, started once",
+          "ok": true,
+          "detail": "1 session(s), 1 opening request(s)"
+        },
+        {
+          "name": "the report issue was written once",
+          "ok": true,
+          "detail": "1 issue(s), 1 write(s)"
         },
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: bf1d2fc <- 92fd24e <- 4e5a5ea"
+          "detail": "remote feature: 2b030b8 <- b8f1ce4 <- 5a9abac"
         },
         {
           "name": "the fix is the right one",
@@ -63,26 +77,6 @@
           "name": "the report is the model's, not an agent-error",
           "ok": true,
           "detail": "labels: ci-failure,verified-locally"
-        },
-        {
-          "name": "the issue is open while CI on the fix is pending",
-          "ok": true,
-          "detail": ""
-        },
-        {
-          "name": "the issue is closed and labelled fix-green",
-          "ok": true,
-          "detail": "state closed, labels ci-failure,verified-locally,fix-green"
-        },
-        {
-          "name": "the ledger's last line for the run is fix-green",
-          "ok": true,
-          "detail": "fix-green"
-        },
-        {
-          "name": "one session did all of it",
-          "ok": true,
-          "detail": "1 session(s) at the model"
         },
         {
           "name": "shared: one report per run",
@@ -97,7 +91,7 @@
         {
           "name": "shared: every dispatched run reached an outcome",
           "ok": true,
-          "detail": "acme/widgets#2000.1: fix-green"
+          "detail": "acme/widgets#2000.1: fix pushed, waiting for CI"
         }
       ],
       "stubs": [
@@ -115,9 +109,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 5864,
+      "durationMs": 8359,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-25T00:28:03.596Z",
+      "startedAt": "2026-11-25T00:39:36.254Z",
       "notes": {}
     }
   ]

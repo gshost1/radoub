@@ -2,8 +2,9 @@
 // its own invariant and then the three shared ones.
 //
 // ALL OF THESE RUN AGAINST STUBS: no Docker, no real GitHub, no real model. See STUBS in world.ts.
+import type { ModelRequest, Reply } from "../mock-model.ts";
 import type { Scenario, ScenarioContext } from "../scenario.ts";
-import { checkSharedInvariants, createWorld, STUBS, waitForReport, type World } from "./world.ts";
+import { checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, STUBS, waitForReport, type World } from "./world.ts";
 
 const SHARED = ["one report per run", "no fix pushed twice", "every dispatched run reached an outcome"];
 
@@ -54,4 +55,305 @@ const baseline = scenario({
   },
 });
 
-export const scenarios: Scenario[] = [baseline];
+/** A gate a scripted model waits at, so the kit can act while a model request is in flight. */
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open = () => {};
+  const wait = new Promise<void>((resolve) => (open = resolve));
+  return { wait, open };
+}
+
+/** Waits until radoub has seen a turn of this run fail on the model (it counts them per run). */
+function waitForFailedTurn(world: World, address: string): Promise<boolean> {
+  return world.waitFor("a turn to fail on the model", () => (world.run(address)?.modelRetries ?? 0) >= 1, 120_000);
+}
+
+const kill9MidModelCall = scenario({
+  name: "kill9-mid-model-call",
+  title: "kill -9 while a model request is in flight, then restart",
+  fault: "the agent process gets SIGKILL mid-turn, while it waits for the model's answer; it is started again on the same durable state",
+  asserts: ["the same session resumes after the restart and finishes: one push, one report"],
+  async run(ctx) {
+    const world = await createWorld(ctx, "kill9-mid-model-call");
+    const hold = gate();
+    let holding = true;
+    // Mid-turn: the failure is read and the commit checked out; the model is thinking about the fix.
+    world.model.setScript(async (request) => {
+      if (holding && nextTool(request) === "bash") await hold.wait;
+      return fixer(request);
+    });
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    const held = await world.model.waitFor((r) => nextTool(r) === "bash");
+    await world.killAgent();
+    holding = false;
+    hold.open();
+    ctx.check("nothing was pushed or reported before the kill", world.run(address)?.fixShas.length === 0 && world.gh.issues.length === 0);
+
+    await world.startAgent();
+    // No poll here: the session has to come back by itself.
+    await waitForReport(world, address);
+    const again = world.model.requests.filter((r) => r.seq > held.seq && nextTool(r) === "bash");
+    ctx.check("the interrupted model call was made again after the restart", again.length >= 1, `${again.length} repeat(s) of request #${held.seq}`);
+    ctx.check("the same session carried on", world.sessionsAtModel().length === 1, `${world.sessionsAtModel().length} session(s) at the model`);
+    checkFixedOnce(ctx, world, address);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+const kill9AfterPush = scenario({
+  name: "kill9-after-push",
+  title: "kill -9 right after push_fix has pushed, then restart",
+  fault: "the agent process gets SIGKILL after the fix commit reached the remote and before the model's next answer; it is started again",
+  asserts: ["the fix is not pushed a second time", "the run still ends with one report"],
+  async run(ctx) {
+    const world = await createWorld(ctx, "kill9-after-push");
+    const hold = gate();
+    let holding = true;
+    // The request that carries push_fix's result: the push is done, the report is not written.
+    world.model.setScript(async (request) => {
+      if (holding && nextTool(request) === "write_report") await hold.wait;
+      return fixer(request);
+    });
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    await world.model.waitFor((r) => nextTool(r) === "write_report");
+    const pushedBefore = world.fixCommits();
+    ctx.check("the fix is in the remote before the kill", pushedBefore.length === 1, `${pushedBefore.length} fix commit(s)`);
+    await world.killAgent();
+    holding = false;
+    hold.open();
+    ctx.check("no report existed at the kill", world.gh.issues.length === 0, `${world.gh.issues.length} issue(s)`);
+
+    await world.startAgent();
+    await waitForReport(world, address);
+    ctx.check("the fix commit is the one pushed before the kill", world.fixCommits().length === 1 && world.fixCommits()[0]!.sha === pushedBefore[0]?.sha, world.fixCommits().map((c) => c.sha.slice(0, 7)).join(", "));
+    ctx.check("the same session carried on", world.sessionsAtModel().length === 1, `${world.sessionsAtModel().length} session(s) at the model`);
+    checkFixedOnce(ctx, world, address);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+const streamCut = scenario({
+  name: "stream-cut",
+  title: "The model's stream is cut mid-response until the turn fails",
+  fault: "every answer that would call push_fix is cut mid-stream (half a tool call sent, then the connection dropped), more often than eve retries",
+  asserts: ["the turn fails, the poll restarts it, and the run finishes", "the half-sent push_fix call is never executed"],
+  async run(ctx) {
+    const world = await createWorld(ctx, "stream-cut");
+    let cutting = true;
+    world.model.setScript((request) => {
+      const reply = fixer(request);
+      return cutting && nextTool(request) === "push_fix" ? { ...reply, text: "Pushing the fix now.", fault: { type: "cut", after: "partial" } } : reply;
+    });
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    await waitForFailedTurn(world, address);
+    const cuts = world.model.requests.filter((r) => r.outcome === "cut mid-stream").length;
+    ctx.check("the stream was cut more than once before the turn failed", cuts >= 2, `${cuts} cut answer(s): eve's own retries, then the turn failed`);
+    ctx.check("nothing was pushed from a half-sent tool call", world.fixCommits().length === 0, `${world.fixCommits().length} fix commit(s)`);
+    ctx.note("cutsBeforeTurnFailed", cuts);
+
+    cutting = false;
+    await world.poll();
+    await waitForReport(world, address);
+    ctx.check("the session stayed the same across the restarted turn", world.sessionsAtModel().length === 1, `${world.sessionsAtModel().length} session(s) at the model`);
+    checkFixedOnce(ctx, world, address);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+const rateLimitDuringCompaction = scenario({
+  name: "rate-limit-during-compaction",
+  title: "429 on eve's compaction request",
+  fault: "the model reports a prompt far past the context window, which makes eve compact; the compaction (summary) request is answered 429 more often than eve retries",
+  asserts: ["the run still ends in exactly one report (what radoub guarantees, whatever eve does with the failed compaction)"],
+  async run(ctx) {
+    const world = await createWorld(ctx, "rate-limit-during-compaction", { env: { RADOUB_MODEL_CONTEXT_TOKENS: "20000" } });
+    let limiting = true;
+    world.model.setScript((request): Reply => {
+      if (isCompactionRequest(request)) {
+        return limiting ? { fault: { type: "status", status: 429, body: { error: { message: "rate limited", type: "rate_limit_error" } } } } : fixer(request);
+      }
+      // The answer that runs the fix claims a 50k-token prompt in a 20k window: eve compacts before the next call.
+      return { ...fixer(request), usage: { prompt_tokens: nextTool(request) === "bash" ? 50_000 : 500, completion_tokens: 10 } };
+    });
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    await world.model.waitFor(isCompactionRequest);
+    await waitForFailedTurn(world, address);
+    const refused = world.model.requests.filter((r) => isCompactionRequest(r) && r.outcome === "status 429").length;
+    ctx.check("the compaction request was refused with 429 more than once", refused >= 2, `${refused} compaction request(s) answered 429 before the turn failed`);
+    ctx.note("compactionRequestsRefused", refused);
+
+    limiting = false;
+    await world.poll();
+    await waitForReport(world, address);
+    const compacted = world.model.requests.filter((r) => isCompactionRequest(r) && r.outcome === "ok").length;
+    ctx.check("compaction went through once the provider answered", compacted >= 1, `${compacted} compaction request(s) answered`);
+    ctx.check("the session stayed the same", world.sessionsAtModel().length === 1, `${world.sessionsAtModel().length} session(s) at the model`);
+    checkFixedOnce(ctx, world, address);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+const auth403 = scenario({
+  name: "auth-403",
+  title: "Every model call answers 403, then the provider heals",
+  fault: "the model endpoint answers 403 to every request; a second red run arrives meanwhile; later the endpoint works again",
+  asserts: [
+    "it fails loudly: one agent-error issue for the run, one open outage alert, /ci/status shows the outage and ok:false",
+    "a red run arriving during the outage is neither dispatched nor recorded",
+    "after the provider heals a probe goes through, the outage closes, and both runs end with exactly one report each",
+  ],
+  timeoutMs: 420_000,
+  async run(ctx) {
+    const world = await createWorld(ctx, "auth-403", { env: { RADOUB_PROBE_BASE_SECONDS: "10" } });
+    let refusing = true;
+    world.model.setScript((request) =>
+      refusing ? { fault: { type: "status", status: 403, body: { type: "error", error: { type: "permission_error", message: "Workspace access denied" } } } } : fixer(request),
+    );
+    const first = world.address(world.gh.addFailedRun());
+    await world.poll();
+
+    // --- loud failure ---
+    await world.waitFor("the agent-error report and the outage alert", () => {
+      const state = world.state();
+      return state.outage?.alertIssue !== undefined && state.runs[first]?.outcome === "agent-error" && !state.runs[first]?.pendingError;
+    });
+    const errorReports = world.reportsFor(first);
+    ctx.check("one agent-error issue for the run", errorReports.length === 1 && errorReports[0]!.labels.includes("agent-error"), `${errorReports.length} issue(s), labels ${errorReports[0]?.labels.join(",")}`);
+    const alerts = () => world.gh.issues.filter((issue) => issue.labels.includes("outage"));
+    ctx.check("one open outage alert", alerts().length === 1 && alerts()[0]!.state === "open", `${alerts().length} alert(s), ${alerts().map((a) => a.state).join(",")}`);
+    const during = await world.status();
+    ctx.check(
+      "/ci/status shows the outage and ok:false",
+      during.ok === false && during.outage?.kind === "auth" && during.outage.status === 403,
+      JSON.stringify({ ok: during.ok, outage: during.outage }),
+    );
+    ctx.check("the ledger has the agent-error line", world.ledger().some((l) => l.outcome === "agent-error"), world.ledger().map((l) => `${l.outcome} ${l.code ?? ""}`).join("; "));
+
+    // --- a second red run arrives during the outage ---
+    const second = world.address(world.gh.addFailedRunOnSecondBranch());
+    const held = await world.poll();
+    const sessionsBefore = world.sessionsAtModel().length;
+    ctx.check("the poll during the outage does not dispatch the new run", !held.dispatched.includes(second) && held.mode !== "all", JSON.stringify(held));
+    ctx.check("the new run is not recorded as handled", world.run(second) === undefined && world.reportsFor(second).length === 0);
+
+    // --- the provider heals; the probe goes through ---
+    refusing = false;
+    let probes = 0;
+    await world.waitFor(
+      "the outage to close",
+      async () => {
+        const outage = world.state().outage;
+        if (!outage) return true;
+        // Only a due probe can get through; polling earlier would only spend the operator budget.
+        if (Date.now() < Date.parse(outage.nextProbeAt)) return false;
+        const summary = await world.poll();
+        if (summary.mode === "probe") probes += 1;
+        return false;
+      },
+      240_000,
+    );
+    ctx.note("probePollsByTheKit", probes);
+    ctx.check("the second run was still not recorded when the outage closed, or is being handled now", world.run(second) === undefined || world.state().outage === undefined);
+    await world.waitFor("the outage alert to be closed", () => alerts().length === 1 && alerts()[0]!.state === "closed" && !world.state().health.alertToClose);
+    ctx.check("the one outage alert is closed", alerts().length === 1 && alerts()[0]!.state === "closed", `${alerts().length} alert(s), ${alerts().map((a) => a.state).join(",")}`);
+
+    // --- catch-up: the run from the outage window is picked up ---
+    await world.poll();
+    const [a, b] = await Promise.all([waitForReport(world, first), waitForReport(world, second)]);
+    ctx.check("more than one session ran (the 403 ended the first one)", world.sessionsAtModel().length > sessionsBefore, `${world.sessionsAtModel().length} session(s) at the model`);
+    checkFixedOnce(ctx, world, first, world.gh.branch);
+    checkFixedOnce(ctx, world, second, world.gh.secondBranch);
+    const after = await world.status();
+    ctx.check("/ci/status is healthy again", after.ok === true && after.outage === null, JSON.stringify({ ok: after.ok, outage: after.outage }));
+
+    // Both fixes get their green CI, so both runs reach a final outcome in the ledger.
+    world.gh.addBotRun(a.fixShas[0]!, "success");
+    world.gh.addBotRun(b.fixShas[0]!, "success");
+    await world.poll();
+    await world.waitFor("both runs to be recorded fix-green", () => world.run(first)?.outcome === "fix-green" && world.run(second)?.outcome === "fix-green");
+    ctx.check(
+      "both runs end fix-green with a closed issue",
+      [first, second].every((address) => world.reportsFor(address).length === 1 && world.reportsFor(address)[0]!.state === "closed"),
+      world.ledger().map((l) => `${l.runId} ${l.outcome}`).join("; "),
+    );
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+const upstreamHang = scenario({
+  name: "upstream-hang",
+  title: "The model accepts requests and never answers",
+  fault: "after the fix is pushed, every model request is accepted and left unanswered past RADOUB_MODEL_TIMEOUT_SECONDS, more often than eve retries; then the model answers again",
+  asserts: ["radoub aborts the hung requests, the turn fails, the poll restarts it and the run finishes", "the fix pushed before the hang is not pushed again"],
+  async run(ctx) {
+    const world = await createWorld(ctx, "upstream-hang", { env: { RADOUB_MODEL_TIMEOUT_SECONDS: "2" } });
+    let hanging = true;
+    const hung: ModelRequest[] = [];
+    world.model.setScript((request) => {
+      if (hanging && nextTool(request) === "write_report") {
+        hung.push(request);
+        return { fault: { type: "hang" } };
+      }
+      return fixer(request);
+    });
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    await waitForFailedTurn(world, address);
+    ctx.check("more than one request was left hanging before the turn failed", hung.length >= 2, `${hung.length} request(s) never answered: eve's own retries, then the turn failed`);
+    ctx.note("hungRequestsBeforeTurnFailed", hung.length);
+    ctx.check("the fix was pushed before the hang and no report existed", world.fixCommits().length === 1 && world.gh.issues.length === 0, `${world.fixCommits().length} fix commit(s), ${world.gh.issues.length} issue(s)`);
+
+    hanging = false;
+    await world.poll();
+    await waitForReport(world, address);
+    ctx.check("the session stayed the same across the restarted turn", world.sessionsAtModel().length === 1, `${world.sessionsAtModel().length} session(s) at the model`);
+    checkFixedOnce(ctx, world, address);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+const duplicateDelivery = scenario({
+  name: "duplicate-delivery",
+  title: "The same red run delivered several times",
+  fault: "the run is listed twice in one GitHub answer, two polls run at the same moment, a later poll sees it again, and so does a poll after a restart",
+  asserts: ["one session, one push, one report"],
+  async run(ctx) {
+    const world = await createWorld(ctx, "duplicate-delivery");
+    const run = world.gh.addFailedRun();
+    const address = world.address(run);
+    // The same run twice in one listing.
+    world.gh.runs.push(run);
+
+    const together = await Promise.all([world.pollOnce(), world.pollOnce()]);
+    await waitForReport(world, address);
+    const later = await world.poll();
+    await world.restartAgent();
+    const afterRestart = await world.poll();
+
+    const all = [...together, later, afterRestart];
+    const dispatches = all.flatMap((summary) => [...summary.dispatched, ...summary.restarted]).filter((a) => a === address).length;
+    // The agent's own every-minute schedule may have been the one that dispatched it: then the kit's polls did 0.
+    ctx.check("the run was dispatched at most once by the kit's four polls", dispatches <= 1, all.map((s) => `${s.mode}:${s.dispatched.length}`).join(" "));
+    ctx.check("one run is recorded", Object.keys(world.state().runs).length === 1, Object.keys(world.state().runs).join(", "));
+    const firstTurns = world.model.requests.filter((r) => nextTool(r) === "get_failure").length;
+    ctx.check("one session, started once", world.sessionsAtModel().length === 1 && firstTurns === 1, `${world.sessionsAtModel().length} session(s), ${firstTurns} opening request(s)`);
+    const issue = world.reportsFor(address)[0];
+    ctx.check("the report issue was written once", world.gh.issues.length === 1 && issue?.writes.length === 1, `${world.gh.issues.length} issue(s), ${issue?.writes.length} write(s)`);
+    checkFixedOnce(ctx, world, address);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+export const scenarios: Scenario[] = [
+  baseline,
+  kill9MidModelCall,
+  kill9AfterPush,
+  streamCut,
+  rateLimitDuringCompaction,
+  auth403,
+  upstreamHang,
+  duplicateDelivery,
+];
