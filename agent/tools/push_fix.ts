@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { github } from "../lib/config.ts";
 import { MAX_FIX_ATTEMPTS } from "../lib/filter.ts";
-import { commitAndPush } from "../lib/git.ts";
+import { commitAndPush, findPushedFix } from "../lib/git.ts";
 import { checkFixPaths } from "../lib/guards.ts";
 import { killSwitchOn } from "../lib/lifecycle.ts";
 import { getRunFor, saveDryRunFile, updateState } from "../lib/state.ts";
@@ -45,6 +45,32 @@ export default defineTool({
       }
 
       const sandbox = await ctx.getSandbox();
+      // Identifies this attempt, so a push that was made but not recorded is found, not repeated.
+      const marker = `Radoub-Fix: ${run.repo}#${run.runId}.${run.attempt}/${run.fixShas.length + 1}`;
+      const expectedTip = run.lastPushedSha ?? run.sha;
+      const record = (sha: string) =>
+        updateState((s) => {
+          const r = s.runs[address]!;
+          if (!r.fixShas.includes(sha)) r.fixShas.push(sha);
+          r.lastPushedSha = sha;
+          r.firstPushAt ??= new Date().toISOString();
+          s.fixes[sha] = { address, repo: run.repo, branch: run.branch, attempt: r.fixShas.length };
+        });
+      // Keeps the sandbox in step with the remote so a second attempt diffs against this fix.
+      const syncSandbox = () => sandbox.run({ command: "cd repo && git add -A && git commit -qm 'pushed fix' --no-verify" });
+
+      // This call may be a repeat: the process died after the push reached the remote and before
+      // it was recorded, and eve runs the step again. By then the sandbox may hold no changes any
+      // more, so look at the remote first, before asking the sandbox for a diff.
+      if (!run.dryRun) {
+        const { sha: already } = await findPushedFix({ address, repo: run.repo, branch: run.branch, expectedTip, marker });
+        if (already) {
+          await syncSandbox();
+          await record(already);
+          return { commit: already, url: `${github().webUrl}/${run.repo}/commit/${already}`, note: "This fix was already pushed by an earlier call." };
+        }
+      }
+
       const names = await sandbox.run({ command: "cd repo && git add -A && git diff --cached --name-only -z --no-renames HEAD" });
       if (names.exitCode !== 0) throw new Error(names.stderr.slice(-2000));
       const files = names.stdout.split("\0").filter(Boolean);
@@ -66,23 +92,14 @@ export default defineTool({
         address,
         repo: run.repo,
         branch: run.branch,
-        expectedTip: run.lastPushedSha ?? run.sha,
+        expectedTip,
         patch: diff.stdout.endsWith("\n") ? diff.stdout : `${diff.stdout}\n`,
         message: `${subject}\n\nDiagnosed from ${github().webUrl}/${run.repo}/actions/runs/${run.runId}\n`,
-        // Identifies this attempt, so a push that was made but not recorded is found, not repeated.
-        marker: `Radoub-Fix: ${run.repo}#${run.runId}.${run.attempt}/${run.fixShas.length + 1}`,
+        marker,
       });
 
-      // Keep the sandbox in step with the remote so a second attempt diffs against this fix.
-      await sandbox.run({ command: "cd repo && git commit -qm 'pushed fix' --no-verify" });
-
-      await updateState((s) => {
-        const r = s.runs[address]!;
-        if (!r.fixShas.includes(sha)) r.fixShas.push(sha);
-        r.lastPushedSha = sha;
-        r.firstPushAt ??= new Date().toISOString();
-        s.fixes[sha] = { address, repo: run.repo, branch: run.branch, attempt: r.fixShas.length };
-      });
+      await syncSandbox();
+      await record(sha);
       return { commit: sha, url: `${github().webUrl}/${run.repo}/commit/${sha}`, files, ...(adopted ? { note: "This fix was already pushed by an earlier call." } : {}) };
     });
   },

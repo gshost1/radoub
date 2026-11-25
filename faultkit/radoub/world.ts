@@ -105,7 +105,7 @@ export interface World {
   /** POST /ci/poll exactly once, without waiting out a busy tick. */
   pollOnce(): Promise<PollSummary>;
   status(): Promise<StatusBody>;
-  waitFor<T>(what: string, predicate: () => T | Promise<T>, timeoutMs?: number): Promise<NonNullable<T>>;
+  waitFor<T>(what: string, predicate: () => T | Promise<T>, timeoutMs?: number, intervalMs?: number): Promise<NonNullable<T>>;
   /** SIGKILL, as in a crash. The agent stays down until `startAgent`. */
   killAgent(): Promise<void>;
   /** Starts the agent again on the same app dir and state dir. */
@@ -365,7 +365,7 @@ export async function createWorld(ctx: ScenarioContext, name: string, options: W
       if (!res.ok) throw new Error(`GET /ci/status answered ${res.status}`);
       return (await res.json()) as StatusBody;
     },
-    waitFor: (what, predicate, timeoutMs = 90_000) => waitForCondition(what, predicate, { timeoutMs, signal: ctx.signal }),
+    waitFor: (what, predicate, timeoutMs = 90_000, intervalMs) => waitForCondition(what, predicate, { timeoutMs, intervalMs, signal: ctx.signal }),
     async killAgent() {
       await world.agent.kill9();
       down = true;

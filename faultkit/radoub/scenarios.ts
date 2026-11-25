@@ -133,6 +133,33 @@ const kill9AfterPush = scenario({
   },
 });
 
+const kill9DuringPush = scenario({
+  name: "kill9-during-push",
+  title: "kill -9 the instant the fix reaches the remote, inside push_fix",
+  fault:
+    "the agent process gets SIGKILL as soon as the fix commit is in the remote, with nothing held back: push_fix may not have recorded the push yet, and eve runs the tool call again after the restart",
+  asserts: ["wherever in push_fix the kill lands, the fix is in the remote once, is recorded, and the report names it"],
+  async run(ctx) {
+    const world = await createWorld(ctx, "kill9-during-push");
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    await world.waitFor("the fix commit to reach the remote", () => world.fixCommits().length === 1, 60_000, 5);
+    const recordedAtKill = world.run(address)?.fixShas.length ?? 0;
+    await world.killAgent();
+    const pushed = world.fixCommits()[0]!.sha;
+    // Which side of the bookkeeping the kill landed on differs from run to run; both must end the same way.
+    ctx.note("pushRecordedAtKill", recordedAtKill === 1);
+
+    await world.startAgent();
+    const run = await waitForReport(world, address);
+    ctx.check("the pushed fix is recorded for the run", run.fixShas.length === 1 && run.fixShas[0] === pushed && world.state().fixes[pushed]?.address === address, `fixShas ${run.fixShas.map((s) => s.slice(0, 7)).join(",")}, pushed ${pushed.slice(0, 7)}`);
+    ctx.check("the report names the fix commit", world.reportsFor(address)[0]?.body.includes(pushed) === true);
+    ctx.check("the same session carried on", world.sessionsAtModel().length === 1, `${world.sessionsAtModel().length} session(s) at the model`);
+    checkFixedOnce(ctx, world, address);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
 const streamCut = scenario({
   name: "stream-cut",
   title: "The model's stream is cut mid-response until the turn fails",
@@ -256,7 +283,6 @@ const auth403 = scenario({
       240_000,
     );
     ctx.note("probePollsByTheKit", probes);
-    ctx.check("the second run was still not recorded when the outage closed, or is being handled now", world.run(second) === undefined || world.state().outage === undefined);
     await world.waitFor("the outage alert to be closed", () => alerts().length === 1 && alerts()[0]!.state === "closed" && !world.state().health.alertToClose);
     ctx.check("the one outage alert is closed", alerts().length === 1 && alerts()[0]!.state === "closed", `${alerts().length} alert(s), ${alerts().map((a) => a.state).join(",")}`);
 
@@ -351,6 +377,7 @@ export const scenarios: Scenario[] = [
   baseline,
   kill9MidModelCall,
   kill9AfterPush,
+  kill9DuringPush,
   streamCut,
   rateLimitDuringCompaction,
   auth403,

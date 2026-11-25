@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-25T00:39:36.251Z",
+  "date": "2026-11-25T00:43:52.204Z",
   "eveVersion": "1.4.0",
   "stubs": {
     "note": "Every scenario ran against stubs. Nothing here was tested against Docker, real GitHub or a real model.",
@@ -26,17 +26,17 @@
     "scenarios": 1,
     "passed": 1,
     "failed": 0,
-    "checks": 10,
+    "checks": 9,
     "checksFailed": 0
   },
-  "durationMs": 8362,
+  "durationMs": 8183,
   "scenarios": [
     {
-      "name": "duplicate-delivery",
-      "title": "The same red run delivered several times",
-      "fault": "the run is listed twice in one GitHub answer, two polls run at the same moment, a later poll sees it again, and so does a poll after a restart",
+      "name": "kill9-during-push",
+      "title": "kill -9 the instant the fix reaches the remote, inside push_fix",
+      "fault": "the agent process gets SIGKILL as soon as the fix commit is in the remote, with nothing held back: push_fix may not have recorded the push yet, and eve runs the tool call again after the restart",
       "invariants": [
-        "one session, one push, one report",
+        "wherever in push_fix the kill lands, the fix is in the remote once, is recorded, and the report names it",
         "one report per run",
         "no fix pushed twice",
         "every dispatched run reached an outcome"
@@ -44,29 +44,24 @@
       "ok": true,
       "checks": [
         {
-          "name": "the run was dispatched at most once by the kit's four polls",
+          "name": "the pushed fix is recorded for the run",
           "ok": true,
-          "detail": "all:1 busy:0 all:0 all:0"
+          "detail": "fixShas 91ee344, pushed 91ee344"
         },
         {
-          "name": "one run is recorded",
+          "name": "the report names the fix commit",
           "ok": true,
-          "detail": "acme/widgets#2000.1"
+          "detail": ""
         },
         {
-          "name": "one session, started once",
+          "name": "the same session carried on",
           "ok": true,
-          "detail": "1 session(s), 1 opening request(s)"
-        },
-        {
-          "name": "the report issue was written once",
-          "ok": true,
-          "detail": "1 issue(s), 1 write(s)"
+          "detail": "1 session(s) at the model"
         },
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 2b030b8 <- b8f1ce4 <- 5a9abac"
+          "detail": "remote feature: 91ee344 <- 3f5b9ea <- bb0d9bc"
         },
         {
           "name": "the fix is the right one",
@@ -109,10 +104,12 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 8359,
+      "durationMs": 8179,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-25T00:39:36.254Z",
-      "notes": {}
+      "startedAt": "2026-11-25T00:43:52.205Z",
+      "notes": {
+        "pushRecordedAtKill": false
+      }
     }
   ]
 }
