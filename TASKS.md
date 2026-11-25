@@ -4,15 +4,15 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 
 ## A. Repo
 - [x] `git init`, private `gshost1/radoub`
-- [x] LICENSE Apache-2.0 (flag for George)
+- [x] LICENSE Apache-2.0 (to confirm with the owner)
 - [x] CI on GitHub-hosted runners: typecheck, unit tests, build
-- [ ] `main` ruleset, if the plan allows
+- [ ] `main` ruleset: refused while the repo is private on this plan; add it when the repo goes public
 
 ## B. Port to eve 1.4.0
-- [x] Copy agent from vps-ci (no history), pin eve 1.4.0
+- [x] Copy agent from the prototype (no history), pin eve 1.4.0
 - [x] All host-specific values read from the environment
 - [x] Tests green, `eve build` OK
-- [x] Re-test vps-ci's eve workarounds; drop the ones eve fixed (model-failure ones measured; see Found)
+- [x] Re-test the prototype's eve workarounds; drop the ones eve fixed (model-failure ones measured; see Found)
 
 ## C. No run may vanish
 - [x] Host-written `agent-error` report on terminal session/turn failure or exhausted retries
@@ -64,7 +64,7 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   session open. So the prototype's "restart the turn" workaround stays (bounded), and the host now
   writes the report when it runs out.
 - eve's failure events carry no HTTP status. radoub records the status in its own fetch wrapper.
-- Merging PRs is denied to this session (`gh pr merge`). PRs are stacked; merging is on George.
+- Merging PRs is denied to this session (`gh pr merge`). PRs are stacked; merging is on the owner.
 - Not done: a pushed fix whose CI result never arrives keeps its previous ledger line.
 - The network limit needs root once: `deploy/provision.sh` creates the sandbox network and firewall
   rules. Not run here (no root). The CPU, memory and process limits are checked on a real Docker
