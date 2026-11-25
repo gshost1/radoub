@@ -1,10 +1,13 @@
-// Small durable JSON store for dedupe and run bookkeeping. Single process, atomic writes.
+// Small durable JSON store for dedupe, run bookkeeping, the outage breaker and the heartbeat.
+// Single process, atomic writes.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { stateDir } from "./config.ts";
 import type { FixRecord } from "./filter.ts";
 import type { History } from "./history.ts";
+import type { Outcome } from "./ledger.ts";
+import type { Failure, Health, Outage } from "./outage.ts";
 
 export interface RunRecord {
   address: string;
@@ -14,11 +17,19 @@ export interface RunRecord {
   branch: string;
   sha: string;
   reportOnly: boolean;
+  /** Workflow name and trigger, for the task message. */
+  workflow?: string;
+  /** When radoub first saw the run. */
   createdAt: string;
+  /** When the CI run itself finished, from GitHub. */
+  failedAt?: string;
   issueNumber?: number;
+  /** Set before the report issue is created, so a crash in between cannot create a second one. */
+  reportStartedAt?: string;
   fixShas: string[];
   /** Remote tip we expect before the next push: the run's sha, then our last fix. */
   lastPushedSha?: string;
+  firstPushAt?: string;
   /** Set when a fix commit's own CI failed: the run whose logs to read next. */
   ciRun?: { runId: number; attempt: number };
   /** Evaluation run: push_fix and write_report save files under dryRunDir() instead. */
@@ -36,12 +47,34 @@ export interface RunRecord {
   nudge?: "resume" | "finish";
   /** Cached CI history before this run (see lib/history.ts). */
   history?: History;
+  /** The model wrote its report (as opposed to a host-written error report). */
+  reported?: boolean;
+  verification?: string;
+  /** The model reported the failure as a flake, with evidence. */
+  flake?: boolean;
+  /** The latest CI result seen on one of our fix commits. */
+  ci?: { sha: string; conclusion: "success" | "failure"; at: string };
+  /** The model reported again after a red CI result on its fix. */
+  reportedAfterRedCi?: boolean;
+  /** The latest outcome written to the ledger. */
+  outcome?: Outcome;
+  /** A host-side failure whose error report still has to be written. */
+  pendingError?: Failure;
+  /** The failure behind an agent-error outcome. */
+  error?: Failure;
+  /** The run failed on the model, not on its own merits: dispatch it again once the model is back. */
+  requeue?: boolean;
+  requeues?: number;
+  turns?: number;
+  tokens?: { input: number; output: number };
 }
 
 export interface State {
   runs: Record<string, RunRecord>;
   fixes: Record<string, FixRecord>;
   followups: Record<string, true>;
+  health: Health;
+  outage?: Outage;
 }
 
 export function dryRunDir(): string {
@@ -60,21 +93,34 @@ function statePath(): string {
   return join(stateDir(), "state.json");
 }
 
+function empty(): State {
+  return { runs: {}, fixes: {}, followups: {}, health: { consecutiveFailures: 0 } };
+}
+
 export function loadState(): State {
   try {
     const parsed = JSON.parse(readFileSync(statePath(), "utf8")) as Partial<State>;
-    return { runs: parsed.runs ?? {}, fixes: parsed.fixes ?? {}, followups: parsed.followups ?? {} };
+    return {
+      runs: parsed.runs ?? {},
+      fixes: parsed.fixes ?? {},
+      followups: parsed.followups ?? {},
+      health: { ...parsed.health, consecutiveFailures: parsed.health?.consecutiveFailures ?? 0 },
+      ...(parsed.outage ? { outage: parsed.outage } : {}),
+    };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { runs: {}, fixes: {}, followups: {} };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return empty();
     throw error;
   }
 }
 
-let queue: Promise<unknown> = Promise.resolve();
+// The build may load this module more than once (server and workflow bundles). One queue per
+// process, whatever the number of module instances, keeps read-modify-write cycles in order.
+const QUEUE = Symbol.for("radoub.state.queue");
+const shared = globalThis as unknown as Record<symbol, Promise<unknown> | undefined>;
 
 /** Serializes read-modify-write cycles so concurrent sessions cannot lose updates. */
 export function updateState<T>(fn: (state: State) => T): Promise<T> {
-  const next = queue.then(() => {
+  const next = (shared[QUEUE] ?? Promise.resolve()).then(() => {
     const state = loadState();
     const result = fn(state);
     mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
@@ -83,7 +129,7 @@ export function updateState<T>(fn: (state: State) => T): Promise<T> {
     renameSync(tmp, statePath());
     return result;
   });
-  queue = next.catch(() => {});
+  shared[QUEUE] = next.catch(() => {});
   return next;
 }
 
@@ -101,4 +147,8 @@ export function getRun(address: string): RunRecord {
   const run = loadState().runs[address];
   if (!run) throw new Error(`Unknown run ${address}. Use the run id given in the task message.`);
   return run;
+}
+
+export function findRunBySession(state: State, sessionId: string): RunRecord | undefined {
+  return Object.values(state.runs).find((r) => r.sessionId === sessionId);
 }

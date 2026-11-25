@@ -1,32 +1,45 @@
-// One session per failed run. The poll schedule sends live runs; POST /ci/dry-run starts an
-// evaluation run on a past failure. eve listens on loopback only; dry runs also need the token in
-// <state dir>/dry-run-token (mode 0600), are rate limited, and get the same scope
-// checks as live ones because the run is read back from GitHub, not taken from the request.
+// One session per failed run. The poll schedule sends live runs. The routes are for the operator:
+//   GET  /ci/status   heartbeat: last model answer, last dispatch, outage state, kill switch
+//   POST /ci/poll     run one poll tick now
+//   POST /ci/dry-run  start an evaluation run on a past failure (pushes nothing, writes no issue)
+// eve listens on loopback only. The POST routes also need the token in <state dir>/operator-token
+// (mode 0600) and are rate limited. A dry run gets the same scope checks as a live run, because
+// the run is read back from GitHub, not taken from the request.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { defineChannel, GET, POST } from "eve/channels";
 
-import type { WorkflowRunEvent } from "../lib/filter.ts";
 import { botLogin, isRepoName, owner, stateDir } from "../lib/config.ts";
+import type { WorkflowRunEvent } from "../lib/filter.ts";
 import { gh } from "../lib/github.ts";
-import { dryRunIntake, markModelFailure, markTurnCompleted, rememberSession } from "../lib/intake.ts";
+import { dryRunIntake, rememberSession } from "../lib/intake.ts";
+import { killSwitchOn, onCompleted, onFailed, toFailure } from "../lib/lifecycle.ts";
+import { lastSeen } from "../lib/observe.ts";
+import { runPoll } from "../lib/poll.ts";
+import { findRunBySession, loadState, updateState } from "../lib/state.ts";
 
-const DRY_RUNS_PER_HOUR = 20;
-const dryRunTimes: number[] = [];
+const POSTS_PER_HOUR = 60;
+const postTimes: number[] = [];
 
-function dryRunToken(): string {
+function operatorToken(): string {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  const path = join(stateDir(), "dry-run-token");
+  const path = join(stateDir(), "operator-token");
   if (!existsSync(path)) writeFileSync(path, randomBytes(32).toString("hex"), { mode: 0o600, flag: "wx" });
   return readFileSync(path, "utf8").trim();
 }
 
-function authorized(header: string | null): boolean {
-  const expected = Buffer.from(`Bearer ${dryRunToken()}`);
-  const given = Buffer.from(header ?? "");
-  return expected.length === given.length && timingSafeEqual(expected, given);
+/** Checks the bearer token and the rate limit. Returns the refusal, or null to go on. */
+function refuse(request: Request): Response | null {
+  const expected = Buffer.from(`Bearer ${operatorToken()}`);
+  const given = Buffer.from(request.headers.get("authorization") ?? "");
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return new Response("unauthorized", { status: 401 });
+  const now = Date.now();
+  while (postTimes.length && postTimes[0]! < now - 3_600_000) postTimes.shift();
+  if (postTimes.length >= POSTS_PER_HOUR) return new Response("rate limited", { status: 429 });
+  postTimes.push(now);
+  return null;
 }
 
 export const SERVICE_AUTH = {
@@ -36,16 +49,61 @@ export const SERVICE_AUTH = {
   attributes: {},
 } as const;
 
+/** The heartbeat. No secrets, no report text: times, counts and the outage state. */
+function status(): Record<string, unknown> {
+  const state = loadState();
+  const runs = Object.values(state.runs).filter((r) => !r.dryRun);
+  const { alertToClose: _alert, ...health } = state.health;
+  return {
+    ok: !state.outage && !health.lastPollError,
+    now: new Date().toISOString(),
+    killSwitch: killSwitchOn(),
+    ...health,
+    outage: state.outage
+      ? {
+          since: state.outage.since,
+          kind: state.outage.kind,
+          code: state.outage.failure.code,
+          status: state.outage.failure.status ?? null,
+          probes: state.outage.probes,
+          nextProbeAt: state.outage.nextProbeAt,
+        }
+      : null,
+    runs: {
+      total: runs.length,
+      inFlight: runs.filter((r) => !r.outcome && !r.reported && !r.pendingError).length,
+      waitingForModel: runs.filter((r) => r.requeue).length,
+      reportsOwed: runs.filter((r) => r.pendingError).length,
+    },
+  };
+}
+
+let lastOkWrite = 0;
+
+/** Bookkeeping must never fail the model's turn: log and go on. */
+async function quietly(what: string, work: () => Promise<void>): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    console.error(`${what} failed`, error);
+  }
+}
+
 export default defineChannel<undefined, void, { address: string }>({
   turnPolicy: "queue",
   routes: [
-    GET("/ci/status", async () => new Response("polling")),
+    GET("/ci/status", async () => Response.json(status())),
+    POST("/ci/poll", async (request, { from }) => {
+      const refused = refuse(request);
+      if (refused) return refused;
+      const summary = await runPoll(async (address, message) => {
+        await from(address).send(message, { auth: SERVICE_AUTH });
+      });
+      return Response.json(summary);
+    }),
     POST("/ci/dry-run", async (request, { from, waitUntil }) => {
-      if (!authorized(request.headers.get("authorization"))) return new Response("unauthorized", { status: 401 });
-      const now = Date.now();
-      while (dryRunTimes.length && dryRunTimes[0]! < now - 3_600_000) dryRunTimes.shift();
-      if (dryRunTimes.length >= DRY_RUNS_PER_HOUR) return new Response("rate limited", { status: 429 });
-      dryRunTimes.push(now);
+      const refused = refuse(request);
+      if (refused) return refused;
       let input: { repo?: unknown; runId?: unknown };
       try {
         input = (await request.json()) as typeof input;
@@ -53,12 +111,7 @@ export default defineChannel<undefined, void, { address: string }>({
         return new Response("bad json", { status: 400 });
       }
       const { repo, runId } = input;
-      if (
-        typeof repo !== "string" ||
-        !isRepoName(repo) ||
-        !repo.startsWith(`${owner()}/`) ||
-        !Number.isSafeInteger(runId)
-      ) {
+      if (typeof repo !== "string" || !isRepoName(repo) || !repo.startsWith(`${owner()}/`) || !Number.isSafeInteger(runId)) {
         return new Response("need repo (owner/name) and runId", { status: 400 });
       }
       let workflowRun: NonNullable<WorkflowRunEvent["workflow_run"]>;
@@ -77,48 +130,78 @@ export default defineChannel<undefined, void, { address: string }>({
       waitUntil(
         from(result.address)
           .send(result.message, { auth: SERVICE_AUTH })
-          .then((delivery) => rememberSession(result.address, delivery.sessionId))
           .catch((error) => console.error("dry-run dispatch failed", result.address, error)),
       );
       return Response.json({ address: result.address }, { status: 202 });
     }),
   ],
   async receive({ message, target, auth }, { from }) {
-    const delivery = await from(target.address).send(message, { auth: auth ?? SERVICE_AUTH });
-    await rememberSession(target.address, delivery.sessionId);
-    return delivery;
+    return from(target.address).send(message, { auth: auth ?? SERVICE_AUTH });
   },
   events: {
     // Binds the session to its run before the first model call, so tools can check that a run id
     // the model passes is the session's own. The channel address is the run address.
     async "turn.started"(_event, ctx) {
-      const address = ctx.channel.continuation?.token;
-      if (address) await rememberSession(address, ctx.session.id);
+      await quietly("turn.started handler", async () => {
+        const address = ctx.channel.continuation?.token;
+        if (address) await rememberSession(address, ctx.session.id);
+      });
     },
     // A trail of every tool call in the journal, to audit what a session ran.
     "call.requested"(event, ctx) {
       console.log("call", ctx.session.id, JSON.stringify(event.data).slice(0, 800));
     },
-    async "turn.settled"(event, ctx) {
-      const { outcome, error } = event.data;
-      if (outcome === "completed") {
-        // A model can end its turn mid-task; the poll nudges it to finish (bounded).
-        const nudge = await markTurnCompleted(ctx.session.id);
-        if (nudge) console.error(nudge.queued ? "finish nudge queued" : "finish nudges exhausted", nudge.address);
-        return;
-      }
-      if (outcome !== "failed") return;
-      console.error("turn failed", ctx.session.id, JSON.stringify(error).slice(0, 2000));
-      // Upstream stream cuts and outages end the turn; the poll resumes the session next minute.
-      if (error?.code === "MODEL_CALL_FAILED") {
-        const retry = await markModelFailure(ctx.session.id);
-        if (retry) console.error(retry.queued ? "resume queued" : "model retries exhausted", retry.address);
-      }
+    // Heartbeat: the last time the model answered. Written at most twice a minute.
+    async "model.settled"(event) {
+      await quietly("model.settled handler", async () => {
+        if (event.data.outcome !== "completed" || Date.now() - lastOkWrite < 30_000) return;
+        lastOkWrite = Date.now();
+        await updateState((s) => {
+          s.health.lastModelOkAt = new Date().toISOString();
+        });
+      });
     },
-    "session.ended"(event, ctx) {
-      if (event.data.outcome === "failed") {
-        console.error("session failed", ctx.session.id, JSON.stringify(event.data.error).slice(0, 2000));
-      }
+    async "usage.recorded"(event, ctx) {
+      await quietly("usage.recorded handler", async () => {
+        const { inputTokens, outputTokens } = event.data.usage;
+        await updateState((s) => {
+          const run = findRunBySession(s, ctx.session.id);
+          if (!run) return;
+          run.tokens = { input: (run.tokens?.input ?? 0) + inputTokens, output: (run.tokens?.output ?? 0) + outputTokens };
+        });
+      });
+    },
+    async "turn.settled"(event, ctx) {
+      await quietly("turn.settled handler", async () => {
+        const { outcome, error } = event.data;
+        if (outcome === "completed") {
+          // A model can end its turn mid-task; the poll asks it to finish (bounded), then the host
+          // writes the report itself.
+          const result = await onCompleted(ctx.session.id);
+          if (result.closed) console.error("outage over: a turn completed");
+          if (result.finish) console.error(result.finish === "queued" ? "turn ended without a report; will ask to finish" : "no report after repeated asks", result.address);
+          return;
+        }
+        // A cancelled turn is how eve ends the turn of a failed session; session.ended handles that.
+        if (outcome !== "failed") return;
+        const failure = toFailure(error, lastSeen(ctx.session.id)?.status, new Date());
+        console.error("turn failed", ctx.session.id, failure.code, failure.status ?? "", failure.message.slice(0, 300));
+        // eve retries a failed model call a few times within seconds and then fails the turn. The
+        // session stays open, so the poll restarts the turn (bounded); past that the host reports.
+        const result = await onFailed(ctx.session.id, failure, false);
+        if (result.opened) console.error("OUTAGE OPENED", failure.code, failure.status ?? "");
+        else if (result.resumeQueued) console.error("will restart the turn", result.address);
+      });
+    },
+    async "session.ended"(event, ctx) {
+      await quietly("session.ended handler", async () => {
+        if (event.data.outcome !== "failed") return;
+        const failure = toFailure(event.data.error, lastSeen(ctx.session.id)?.status, new Date());
+        console.error("session failed", ctx.session.id, failure.code, failure.status ?? "", failure.message.slice(0, 300));
+        // The session is gone: nothing can be restarted in it. The host writes the error report.
+        const result = await onFailed(ctx.session.id, failure, true);
+        if (result.opened) console.error("OUTAGE OPENED", failure.code, failure.status ?? "");
+      });
     },
   },
 });

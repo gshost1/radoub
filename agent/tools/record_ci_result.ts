@@ -3,8 +3,9 @@ import { z } from "zod";
 
 import { github, reportRepo } from "../lib/config.ts";
 import { gh } from "../lib/github.ts";
+import { settleOutcome } from "../lib/ledger.ts";
 import { ciSection } from "../lib/report.ts";
-import { getRunFor } from "../lib/state.ts";
+import { getRunFor, updateState } from "../lib/state.ts";
 
 export default defineTool({
   description:
@@ -25,11 +26,17 @@ export default defineTool({
     const line = `- \`${commit.slice(0, 7)}\`: ${conclusion === "success" ? "green" : "red"} (${ciRunUrl})`;
     const labels = issue.labels.map((l) => l.name).filter((n) => n !== "fix-green" && n !== "fix-red");
     labels.push(conclusion === "success" ? "fix-green" : "fix-red");
+    // Recording the same result twice must not add a second line.
+    const body = (issue.body ?? "").includes(line) ? (issue.body ?? "") : ciSection(issue.body ?? "", line);
     await gh(REPORT_REPO, "PATCH", path, {
-      body: ciSection(issue.body ?? "", line),
+      body,
       labels,
       ...(conclusion === "success" ? { state: "closed", state_reason: "completed" } : {}),
     });
+    await updateState((s) => {
+      s.runs[address]!.ci = { sha: commit, conclusion, at: new Date().toISOString() };
+    });
+    await settleOutcome(address);
     return { issue: `${github().webUrl}/${REPORT_REPO}/issues/${run.issueNumber}`, conclusion };
   },
 });

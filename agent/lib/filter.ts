@@ -14,6 +14,9 @@ export interface WorkflowRunEvent {
     head_branch: string | null;
     head_sha: string;
     html_url?: string;
+    workflow_id?: number;
+    created_at?: string;
+    updated_at?: string;
     actor?: { login: string } | null;
     triggering_actor?: { login: string } | null;
     head_repository?: { full_name: string } | null;
@@ -83,4 +86,21 @@ export function isProtectedName(branch: string): boolean {
 
 export function runAddress(repo: string, runId: number, attempt: number): string {
   return `${repo}#${runId}.${attempt}`;
+}
+
+/**
+ * Runs that a newer completed run of the same workflow on the same branch has replaced. A red run
+ * with a newer run after it is history: investigating it would chase a state the branch has left.
+ * Matters after an outage, when the poll looks back over days.
+ */
+export function supersededRuns(runs: NonNullable<WorkflowRunEvent["workflow_run"]>[]): Set<number> {
+  const newestFirst = [...runs].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "") || b.id - a.id);
+  const seen = new Set<string>();
+  const old = new Set<number>();
+  for (const run of newestFirst) {
+    const key = `${run.workflow_id ?? run.name ?? ""}|${run.head_branch ?? ""}`;
+    if (seen.has(key)) old.add(run.id);
+    else seen.add(key);
+  }
+  return old;
 }

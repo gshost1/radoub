@@ -1,0 +1,115 @@
+// The ledger: `runs.jsonl` in the state directory, append-only, one line each time a run reaches
+// an outcome. A run can get a later line (a fix pushed, then its CI result; an error, then a
+// successful retry). The last line for a run is its outcome. README numbers are generated from it.
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+import { stateDir } from "./config.ts";
+import { MAX_FIX_ATTEMPTS } from "./filter.ts";
+import { updateState, type RunRecord } from "./state.ts";
+
+export const OUTCOMES = ["fix-green", "fix-red", "unverified-macos", "no-fix", "flake", "agent-error"] as const;
+export type Outcome = (typeof OUTCOMES)[number];
+
+export interface LedgerLine {
+  at: string;
+  repo: string;
+  runId: number;
+  attempt: number;
+  outcome: Outcome;
+  /** For agent-error: the error code. */
+  code?: string;
+  /** Seconds from the moment radoub saw the red run to its first pushed fix. */
+  secondsDetectToPush?: number;
+  /** Seconds from the moment radoub saw the red run to green CI on its fix. */
+  secondsToGreen?: number;
+  turns: number;
+  /** Turns restarted after a model failure or after ending early. */
+  resumes: number;
+  tokens: { input: number; output: number };
+  fixes: number;
+}
+
+function seconds(from: string, to: string): number {
+  return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
+}
+
+/** Pure: the ledger line for a run reaching `outcome` at `now`. */
+export function ledgerLine(run: RunRecord, outcome: Outcome, now: Date, code?: string): LedgerLine {
+  const at = now.toISOString();
+  return {
+    at,
+    repo: run.repo,
+    runId: run.runId,
+    attempt: run.attempt,
+    outcome,
+    ...(code ? { code } : {}),
+    ...(run.firstPushAt ? { secondsDetectToPush: seconds(run.createdAt, run.firstPushAt) } : {}),
+    ...(outcome === "fix-green" ? { secondsToGreen: seconds(run.createdAt, at) } : {}),
+    turns: run.turns ?? 0,
+    resumes: (run.modelRetries ?? 0) + (run.finishNudges ?? 0) + (run.requeues ?? 0),
+    tokens: { input: run.tokens?.input ?? 0, output: run.tokens?.output ?? 0 },
+    fixes: run.fixShas.length,
+  };
+}
+
+export function ledgerPath(): string {
+  return join(stateDir(), "runs.jsonl");
+}
+
+export function appendLedger(line: LedgerLine): void {
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  appendFileSync(ledgerPath(), `${JSON.stringify(line)}\n`, { mode: 0o600 });
+}
+
+/** Pure: the last line per run, in first-seen order. Bad lines are skipped and counted. */
+export function latestPerRun(text: string): { lines: LedgerLine[]; skipped: number } {
+  const byRun = new Map<string, LedgerLine>();
+  let skipped = 0;
+  for (const raw of text.split("\n")) {
+    if (!raw.trim()) continue;
+    try {
+      const line = JSON.parse(raw) as LedgerLine;
+      if (typeof line.repo !== "string" || !Number.isSafeInteger(line.runId) || !OUTCOMES.includes(line.outcome)) {
+        skipped += 1;
+        continue;
+      }
+      byRun.set(`${line.repo}#${line.runId}.${line.attempt}`, line);
+    } catch {
+      skipped += 1;
+    }
+  }
+  return { lines: [...byRun.values()], skipped };
+}
+
+/**
+ * Pure: the outcome a run has reached, or undefined while it is still open (a fix is pushed and
+ * its CI result is not in yet, or CI was red and another attempt is allowed).
+ */
+export function deriveOutcome(run: RunRecord): Outcome | undefined {
+  if (!run.reported) return run.outcome;
+  if (run.fixShas.length === 0) return run.flake ? "flake" : "no-fix";
+  const latest = run.fixShas.at(-1);
+  const ci = run.ci;
+  if (ci && ci.sha === latest) {
+    if (ci.conclusion === "success") return "fix-green";
+    if (run.fixShas.length >= MAX_FIX_ATTEMPTS || run.reportedAfterRedCi) return "fix-red";
+    return undefined;
+  }
+  return run.verification === "unverified-macos" ? "unverified-macos" : undefined;
+}
+
+/** Recomputes the run's outcome and appends a ledger line when it changed. */
+export function settleOutcome(address: string): Promise<Outcome | undefined> {
+  return updateState((s) => {
+    const run = s.runs[address];
+    if (!run || run.dryRun) return undefined;
+    const outcome = deriveOutcome(run);
+    if (!outcome || outcome === run.outcome) return run.outcome;
+    run.outcome = outcome;
+    delete run.error;
+    delete run.requeue;
+    appendLedger(ledgerLine(run, outcome, new Date()));
+    return outcome;
+  });
+}
