@@ -56,7 +56,18 @@ RADOUB_MODEL=
 # A dispatched run with no report after this long gets a host-written error report.
 #RADOUB_RUN_DEADLINE_MINUTES=180
 
+# --- Guardrails --------------------------------------------------------------
+# The most fix commits pushed to one branch in 24 hours, across all runs on it.
+#RADOUB_MAX_FIXES_PER_BRANCH_PER_DAY=3
+
 # --- Sandbox -----------------------------------------------------------------
 # docker (default) or local-stub. local-stub isolates nothing and is refused unless
 # RADOUB_TEST_MODE=1. Never set RADOUB_TEST_MODE in production: it also allows non-https GitHub URLs.
 #RADOUB_SANDBOX=docker
+# Limits applied to each sandbox container.
+#RADOUB_SANDBOX_CPUS=2
+#RADOUB_SANDBOX_MEMORY_MB=4096
+#RADOUB_SANDBOX_PIDS=1024
+# A Docker network the container is moved to, replacing the default bridge. deploy/provision.sh
+# creates one that cannot reach the host or private address ranges.
+#RADOUB_SANDBOX_NETWORK=radoub-sandbox

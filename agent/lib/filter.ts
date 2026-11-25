@@ -29,6 +29,8 @@ export interface FixRecord {
   repo: string;
   branch: string;
   attempt: number;
+  /** When it was pushed. */
+  at?: string;
 }
 
 export type Decision =
@@ -103,4 +105,10 @@ export function supersededRuns(runs: NonNullable<WorkflowRunEvent["workflow_run"
     else seen.add(key);
   }
   return old;
+}
+
+/** Fix commits the agent pushed to this branch since `since`: the loop guard counts these. */
+export function fixesOnBranch(fixes: Record<string, FixRecord>, repo: string, branch: string, since: Date): number {
+  const from = since.toISOString();
+  return Object.values(fixes).filter((f) => f.repo === repo && f.branch === branch && (f.at ?? "") >= from).length;
 }

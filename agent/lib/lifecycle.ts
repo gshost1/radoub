@@ -1,13 +1,13 @@
 // What the host does when a turn or session ends, with no model involved. The rule it enforces:
 // every dispatched run ends in a report. The `apply*` functions are pure state transitions
 // (unit-tested); the `on*` and `flush` functions add the GitHub writes around them.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { probeTiming, stateDir } from "./config.ts";
 import { appendLedger, ledgerLine } from "./ledger.ts";
 import { classify, DEFAULT_TIMING, recordCompletedTurn, recordFailure, type Failure, type Outage, type ProbeTiming } from "./outage.ts";
-import { agentErrorReport, outageReport } from "./report.ts";
+import { agentErrorReport, heldReport, outageReport } from "./report.ts";
 import { upsertOutageAlert, upsertRunReport } from "./reports.ts";
 import { findRunBySession, loadState, updateState, type RunRecord, type State } from "./state.ts";
 
@@ -104,6 +104,8 @@ export function applyWatchdog(state: State, now: Date, deadlineMs: number): stri
   const late: string[] = [];
   for (const run of Object.values(state.runs)) {
     if (run.dryRun || hasReport(run) || run.outcome || run.pendingError || run.nudge || run.requeue) continue;
+    // A fix waiting for a person is not a silent run: its report says so.
+    if (run.approval) continue;
     if (now.getTime() - Date.parse(run.createdAt) < deadlineMs) continue;
     run.pendingError = {
       code: "RUN_TIMED_OUT",
@@ -178,6 +180,29 @@ async function flushOnce(): Promise<void> {
       if (!r.dryRun && !repeat) appendLedger(ledgerLine(r, "agent-error", new Date(), failure.code));
     });
     console.error("agent-error report written", run.address, failure.code, failure.status ?? "");
+  }
+
+  for (const run of Object.values(state.runs)) {
+    const { approval, proposal } = run;
+    if (!approval || approval.reported || !proposal || run.dryRun) continue;
+    try {
+      const patch = readFileSync(proposal.patchPath, "utf8");
+      await upsertRunReport(run.address, heldReport(run, proposal, patch));
+    } catch (error) {
+      console.error("held-for-approval report failed; will retry", run.address, error);
+      continue;
+    }
+    await updateState((s) => {
+      const r = s.runs[run.address];
+      if (!r?.approval || r.approval.interactionId !== approval.interactionId) return;
+      r.approval.reported = true;
+      // A held macOS fix is an outcome of its own; other held fixes get theirs when decided.
+      if (proposal.verification === "unverified-macos" && r.outcome !== "unverified-macos") {
+        r.outcome = "unverified-macos";
+        appendLedger(ledgerLine(r, "unverified-macos", new Date()));
+      }
+    });
+    console.error("fix held for approval", run.address, proposal.reasons.join("; "));
   }
 
   const outage = state.outage;
