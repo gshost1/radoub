@@ -48,16 +48,34 @@ test("a provider failure restarts the turn, a bounded number of times", () => {
 });
 
 test("repeated provider failures open the outage; the run is reported and kept for later", () => {
-  const s = state(run());
+  const s = state(run(), run({ address: "acme/x#8.1", runId: 8, sessionId: "s2" }));
+  applyFailed(s, "s2", fail("MODEL_CALL_FAILED", 503), false, at(0));
   let last;
-  for (let i = 0; i < FAILURES_TO_OPEN; i++) last = applyFailed(s, "s1", fail("MODEL_CALL_FAILED", 503), false, at(i * MIN));
+  for (let i = 1; i < FAILURES_TO_OPEN; i++) last = applyFailed(s, "s1", fail("MODEL_CALL_FAILED", 503), false, at(i * MIN));
   assert.equal(last!.opened, true);
   assert.equal(last!.resumeQueued, false);
   const r = s.runs["acme/x#7.1"]!;
   assert.equal(r.nudge, undefined, "no restart is queued into an outage");
   assert.equal(r.pendingError?.status, 503);
   assert.equal(r.requeue, true);
+  assert.ok(r.requeueAfter! > at(FAILURES_TO_OPEN * MIN).toISOString(), "not retried at once");
   assert.ok(s.outage);
+});
+
+test("a failed turn after the report keeps the report and releases the CI result for another delivery", () => {
+  const sha = "b".repeat(40);
+  const s = state(run({ reported: true, fixShas: [sha], followup: { key: "acme/x#9.1", tries: 1 } }));
+  s.followups["acme/x#9.1"] = true;
+  applyFailed(s, "s1", fail("MODEL_CALL_FAILED", 502), false, at(0));
+  const r = s.runs["acme/x#7.1"]!;
+  assert.equal(r.pendingError, undefined, "the diagnosis is not replaced by an error report");
+  assert.equal(r.nudge, undefined);
+  assert.equal(s.followups["acme/x#9.1"], undefined, "the next poll delivers the CI result again");
+  // Bounded: after the last try the key stays consumed.
+  s.followups["acme/x#9.1"] = true;
+  r.followup = { key: "acme/x#9.1", tries: 3 };
+  applyFailed(s, "s1", fail("MODEL_CALL_FAILED", 502), false, at(MIN));
+  assert.equal(s.followups["acme/x#9.1"], true);
 });
 
 test("a run that keeps failing while others succeed is given up after its own retries", () => {
@@ -219,7 +237,7 @@ test("deriveOutcome maps what happened to the fixed set", () => {
 });
 
 test("ledger lines carry times, turns, restarts and tokens; the last line per run wins", () => {
-  const r = run({ firstPushAt: at(90_000).toISOString(), turns: 3, modelRetries: 1, finishNudges: 1, requeues: 1, tokens: { input: 1200, output: 80 }, fixShas: ["b".repeat(40)] });
+  const r = run({ firstPushAt: at(90_000).toISOString(), turns: 3, restarts: 3, modelRetries: 0, tokens: { input: 1200, output: 80 }, fixShas: ["b".repeat(40)] });
   const line = ledgerLine(r, "fix-green", at(300_000));
   assert.deepEqual(line, {
     at: at(300_000).toISOString(),
@@ -249,4 +267,53 @@ test("supersededRuns marks every run that has a newer one on the same workflow a
   const runs = [r(1, "feat", "2026-01-01T00:00:00Z"), r(2, "feat", "2026-01-02T00:00:00Z"), r(3, "other", "2026-01-01T12:00:00Z"), r(4, "feat", "2026-01-03T00:00:00Z", 2), r(5, "feat", "2026-01-02T00:00:00Z")];
   assert.deepEqual([...supersededRuns(runs)].sort(), [1, 2]);
   assert.equal(supersededRuns([]).size, 0);
+});
+
+// --- intake rules that need the state file ---
+process.env.RADOUB_OWNER = "acme";
+process.env.RADOUB_REPORT_REPO = "acme/reports";
+const { accept, consider, takeRequeues } = await import("../agent/lib/intake.ts");
+const { loadState, updateState } = await import("../agent/lib/state.ts");
+const { MAX_PROBES_PER_RUN } = await import("../agent/lib/lifecycle.ts");
+
+test("only the workflow that failed can say the fix worked, and the result comes from GitHub", async () => {
+  const sha = "f".repeat(40);
+  await updateState((s) => {
+    s.runs["acme/x#7.1"] = run({ workflowId: 77, fixShas: [sha], reported: true });
+    s.fixes[sha] = { address: "acme/x#7.1", repo: "acme/x", branch: "feat", attempt: 1 };
+  });
+  const event = (id: number, workflow_id: number, conclusion: string) => ({
+    action: "completed",
+    repository: { full_name: "acme/x", default_branch: "main", owner: { login: "acme" } },
+    workflow_run: { id, run_attempt: 1, name: "w", event: "push", conclusion, head_branch: "feat", head_sha: sha, workflow_id, actor: { login: "bot[bot]" }, triggering_actor: { login: "bot[bot]" }, head_repository: { full_name: "acme/x" } },
+  });
+  const lint = consider(event(50, 12, "success"), "bot[bot]", loadState(), "acme");
+  assert.deepEqual(lint, { ignored: "another workflow on the fix commit" });
+  const real = consider(event(51, 77, "failure"), "bot[bot]", loadState(), "acme");
+  assert.ok(!("ignored" in real) && real.kind === "followup");
+  const sent = await accept(real as Exclude<typeof real, { ignored: string }>);
+  assert.ok("message" in sent);
+  const recorded = loadState().runs["acme/x#7.1"]!;
+  assert.equal(recorded.ci?.conclusion, "failure");
+  assert.equal(recorded.ci?.sha, sha);
+  assert.deepEqual(recorded.followup, { key: "acme/x#51.1", tries: 1 });
+  assert.equal(deriveOutcome(recorded), undefined, "red with an attempt left is not an outcome yet");
+});
+
+test("one run is not the outage probe forever, and a requeue waits its time", async () => {
+  await updateState((s) => {
+    s.runs = {
+      "acme/x#1.1": run({ address: "acme/x#1.1", runId: 1, requeue: true, requeueAfter: "2999-01-01T00:00:00.000Z" }),
+    };
+  });
+  assert.deepEqual(await takeRequeues(false), [], "not before its time");
+  for (let i = 0; i < MAX_PROBES_PER_RUN; i++) {
+    assert.equal((await takeRequeues(true)).length, 1);
+    await updateState((s) => {
+      s.runs["acme/x#1.1"]!.requeue = true; // the probe failed
+    });
+  }
+  assert.deepEqual(await takeRequeues(true), [], "another run gets to be the probe");
+  assert.equal(loadState().runs["acme/x#1.1"]!.restarts, MAX_PROBES_PER_RUN);
+  assert.equal(loadState().runs["acme/x#1.1"]!.requeues ?? 0, 0, "probes do not use up the retry budget");
 });

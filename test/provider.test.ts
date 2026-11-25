@@ -23,6 +23,7 @@ after(async () => {
 function settings(extra: Record<string, string> = {}) {
   return parseModelConfig(
     {
+      RADOUB_TEST_MODE: "1",
       RADOUB_MODEL: "some-model",
       RADOUB_MODEL_BASE_URL: mock.url,
       RADOUB_MODEL_PROVIDER: "example-provider",

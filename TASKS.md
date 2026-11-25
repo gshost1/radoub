@@ -70,3 +70,9 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   rules. Not run here (no root). The CPU, memory and process limits are checked on a real Docker
   daemon in CI (`scripts/docker-limits-check.ts`).
 - `deploy/` is written but untested: no root and no Docker on the build machine.
+- Review of PRs #2 and #3 (independent agent) found 15 issues. Fixed in PR #5: approval bound to the
+  exact patch; denied patches and "held once" remembered; the patch is inspected on the host; CI
+  results come from GitHub only and only from the workflow that failed; one failing run can no
+  longer open the breaker or be the probe forever; a failed follow-up turn no longer replaces the
+  report; one report writer per run; poll timeouts, truncated pages and an in-flight cap; https for
+  the model URL; the sandbox network is required unless opted out; firewall rules re-applied at boot.

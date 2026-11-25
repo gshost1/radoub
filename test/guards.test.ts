@@ -74,15 +74,16 @@ const { fixesOnBranch } = await import("../agent/lib/filter.ts");
 const { heldReport } = await import("../agent/lib/report.ts");
 
 test("sandbox limits: defaults, validation, and the docker commands they become", () => {
-  assert.deepEqual(sandboxLimits({}), { cpus: 2, memoryMb: 4096, pids: 1024 });
+  assert.throws(() => sandboxLimits({}), /RADOUB_SANDBOX_NETWORK/, "the open bridge is never the silent default");
+  assert.deepEqual(sandboxLimits({ RADOUB_SANDBOX_OPEN_NETWORK: "1" }), { cpus: 2, memoryMb: 4096, pids: 1024 });
   assert.deepEqual(sandboxLimits({ RADOUB_SANDBOX_CPUS: "1.5", RADOUB_SANDBOX_MEMORY_MB: "2048", RADOUB_SANDBOX_PIDS: "256", RADOUB_SANDBOX_NETWORK: "radoub-sandbox" }), {
     cpus: 1.5,
     memoryMb: 2048,
     pids: 256,
     network: "radoub-sandbox",
   });
-  assert.throws(() => sandboxLimits({ RADOUB_SANDBOX_CPUS: "0" }), /RADOUB_SANDBOX_CPUS/);
-  assert.throws(() => sandboxLimits({ RADOUB_SANDBOX_MEMORY_MB: "lots" }), /RADOUB_SANDBOX_MEMORY_MB/);
+  assert.throws(() => sandboxLimits({ RADOUB_SANDBOX_OPEN_NETWORK: "1", RADOUB_SANDBOX_CPUS: "0" }), /RADOUB_SANDBOX_CPUS/);
+  assert.throws(() => sandboxLimits({ RADOUB_SANDBOX_OPEN_NETWORK: "1", RADOUB_SANDBOX_MEMORY_MB: "lots" }), /RADOUB_SANDBOX_MEMORY_MB/);
   assert.throws(() => sandboxLimits({ RADOUB_SANDBOX_NETWORK: "x; rm -rf /" }), /RADOUB_SANDBOX_NETWORK/);
   const id = "0123456789ab";
   assert.deepEqual(limitCommands(id, { cpus: 2, memoryMb: 4096, pids: 1024 }), [
@@ -107,13 +108,26 @@ test("the loop guard counts the agent's fixes on one branch within the window", 
 test("the held-for-approval report shows the reasons, the patch and how to decide", () => {
   const run = { address: "acme/x#7.1", repo: "acme/x", runId: 7, attempt: 1, branch: "feat", sha: "a".repeat(40), reportOnly: false, createdAt: "t", fixShas: [] };
   const patch = "diff --git a/tests/a.test.ts b/tests/a.test.ts\n-expect(x).toBe(1);\n~~~~\n@someone ```";
-  const report = heldReport(run, { message: "Drop a check\n\nIt was wrong.", verification: "unverified", files: ["tests/a.test.ts"], reasons: ["tests/a.test.ts: 1 checking line removed, 0 added"] }, patch);
+  const report = heldReport(run, { message: "Drop a check\n\nIt was wrong.", verification: "unverified", files: ["tests/a.test.ts"], reasons: ["tests/a.test.ts: 1 checking line removed, 0 added"], patchSha256: "ab12cd34ef56" + "0".repeat(52) }, patch);
   assert.deepEqual(report.labels, ["ci-failure", "needs-approval"]);
   assert.match(report.title, /fix held for approval/);
   assert.match(report.body, /did not push it/);
   assert.match(report.body, /1 checking line removed/);
-  assert.match(report.body, /deploy\/approve\.sh 'acme\/x#7\.1' approve/);
+  assert.match(report.body, /deploy\/approve\.sh 'acme\/x#7\.1' approve ab12cd34ef56\n/);
+  assert.ok(!report.body.includes("<details>"), "the whole patch is in view");
   assert.match(report.body, /<!-- radoub run=acme\/x#7\.1 -->/);
-  assert.equal(report.body.split("~~~~").length, 3, "the patch cannot close its own fence");
+  assert.equal(report.body.split("~~~~").length, 5, "neither the message nor the patch can close its fence");
   assert.ok(!report.body.includes("@someone"));
+});
+
+test("forms the first version of the check missed", () => {
+  assert.deepEqual(weakenedTests(diff("tests/test_a.py", "-    assert total == 5\n+    pass")), ["tests/test_a.py: 1 checking line removed, 0 added"]);
+  assert.deepEqual(weakenedTests(diff("tests/a_test.rs", "-    assert_eq!(sum(2, 3), 5);")), ["tests/a_test.rs: 1 checking line removed, 0 added"]);
+  assert.deepEqual(weakenedTests(diff("tests/a.test.ts", "-expect(x).toBe(1);\n+// expect(x).toBe(1);")), ["tests/a.test.ts: 1 checking line removed, 0 added"], "a commented-out check is not a check");
+  assert.deepEqual(weakenedTests(diff("tests/test_a.py", "-    assert total == 5\n+    # assert total == 5")), ["tests/test_a.py: 1 checking line removed, 0 added"]);
+  const rename = "diff --git a/tests/test_a.py b/notes.txt\nsimilarity index 100%\nrename from tests/test_a.py\nrename to notes.txt\n";
+  assert.deepEqual(weakenedTests(rename), [], "the renamed-to path is not a test");
+  // The host diff is made without rename detection, so a rename arrives as a deletion:
+  assert.deepEqual(weakenedTests(diff("tests/test_a.py", "-assert x", "deleted file mode 100644\n")), ["tests/test_a.py: test file deleted"]);
+  assert.deepEqual(weakenedTests("diff --git c/tests/a.test.ts i/tests/a.test.ts\n-expect(x).toBe(1);\n"), ["a file header in the patch could not be read"], "an unreadable header is a reason to look, not a pass");
 });

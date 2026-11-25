@@ -51,17 +51,19 @@ These are checks in code, not instructions to the model.
 - Force-push. A push is refused if the branch moved since the run.
 - Change anything under `.github/`. The check runs on the host, on the exact commit about to be pushed.
 - Open, comment on, or merge pull requests. Comment on issues anywhere but its own reports.
-- Push a fix that **weakens a test** (checking lines removed, a skip marker added, a test file deleted) or that it **could not verify**. Such a fix waits for a person, through eve's approval request. The check for weakened tests is a heuristic: it decides only whether a person looks first.
+- Push a fix that **weakens a test** (checking lines removed, a skip marker added, a test file deleted) or that it **could not verify**. Such a fix waits for a person, through eve's approval request. The person approves one exact patch, named by its hash; any other patch needs a new decision, and a denied patch cannot be proposed again. Once a fix of a run was held, every later push of that run waits too. The check for weakened tests is a heuristic, run on the host: it decides only whether a person looks first.
 - Push more than two fixes for one run, or more than three a day to one branch.
+- Say that CI is green. The result of a fix comes from GitHub, for the workflow that failed, and is recorded by the host.
+- Start more than three investigations at once. Further red runs wait for the next poll.
 - Act on a run id the model made up. A tool only works on the run its own session was started for.
 - Do anything at all while the stop file exists (`STOP` in its state directory).
 
 ## What happens when it fails
 
 - **A run cannot finish.** The session died, the model kept failing, the model stopped without a report, or the run went silent past a deadline. The host writes an `agent-error` report for that run with the error code, the provider's HTTP status and the upstream message. No model is involved in writing it.
-- **The model provider is the problem.** A 401 or 403, or three failed turns in a row with none completing, opens an outage. There is one alert issue. The poll stops dispatching and stops marking runs as handled. After 30 minutes one run goes through as a probe; the wait doubles up to 6 hours. The first completed turn closes the outage, and the poll then looks back to the start of the outage, up to a cap.
-- **A run failed because of the provider.** It is kept and investigated again when the model answers. The new report replaces the error report in the same issue.
-- **Is it alive?** `GET /ci/status` on the agent host answers with the last time the model answered, the last dispatch, the last poll, the outage state and the fixes waiting for approval.
+- **The model provider is the problem.** A 401 or 403 opens an outage at once. So do three failed turns in a row with none completing, when they come from at least two sessions: one run that keeps failing does not stop the agent for the others. There is one alert issue. The poll stops dispatching and stops marking runs as handled. After 30 minutes one run goes through as a probe; the wait doubles up to 6 hours. The first completed turn closes the outage, and the poll then looks back to the start of the outage, up to a cap.
+- **A run failed because of the provider.** It is kept and investigated again later, at most twice, with a growing wait. The new report replaces the error report in the same issue.
+- **Is it alive?** `GET /ci/status` on the agent host answers with the last time the model answered, the last dispatch, the last poll, the outage state and the fixes waiting for approval. It says `ok: false` when the poll itself has stopped.
 
 ## Fault kit
 
@@ -151,7 +153,8 @@ Every setting is an environment variable. `deploy/settings.example` lists them a
 
 - One process, one host. State is a JSON file and eve's local workflow store.
 - Jobs that need macOS are diagnosed from the log only. Their fixes always wait for a person.
-- The sandbox network rules need root on the host and are set by `deploy/provision.sh`. They are not part of what CI checks.
+- The sandbox network rules need root on the host. `deploy/provision.sh` installs them as a service that runs before the agent at every boot. They are not part of what CI checks, and the deploy scripts have not been run yet.
+- The agent's user starts containers, so it is in the `docker` group, which is as good as root on that host. Nothing else should run as that user.
 - A fix whose CI result never arrives keeps its earlier line in the ledger.
 - During an outage a probe needs a red run to send. With no red run, the outage stays open until one appears.
 

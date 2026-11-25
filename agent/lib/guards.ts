@@ -25,10 +25,12 @@ const TEST_PATH =
 
 // A line that can make the test fail: an assertion call, or the plain ways a script fails.
 const ASSERTION =
-  /\b(assert\w*|expect|XCTAssert\w*|XCTFail|XCTUnwrap|should\w*|require\.\w+|t\.(Error|Fatal)\w*|verify)\s*[.(]|#expect\s*\(|#require\s*\(|\bexit\s+[1-9]|\bset\s+-[a-z]*e[a-z]*\b|\b(raise|throw|panic!?|fail)\b/;
+  /\b(assert\w*!?|expect|XCTAssert\w*|XCTFail|XCTUnwrap|should\w*|require\.\w+|t\.(Error|Fatal)\w*|verify)\s*[.(]|\bassert\s+\S|#expect\s*\(|#require\s*\(|\bexit\s+[1-9]|\bset\s+-[a-z]*e[a-z]*\b|\b(raise|throw|panic!?|fail)\b/;
 
 const SKIP =
   /\b(it|test|describe|context)\.(skip|todo|fixme)\b|\b(xit|xdescribe|xtest|xcontext)\s*\(|@(unittest\.)?skip\w*|pytest\.mark\.(skip|skipif|xfail)|pytest\.skip\s*\(|\bXCTSkip\w*\s*\(|\bt\.Skip\w*\s*\(|@Ignore\b|@Disabled\b|#\[ignore\]|\.disabled\s*\(|\|\|\s*true\s*$/;
+
+const COMMENT = /^\s*(\/\/|#(?!\[|expect|require)|--|\/\*|\*|;|<!--)/;
 
 export function isTestPath(path: string): boolean {
   return TEST_PATH.test(path);
@@ -62,16 +64,20 @@ export function weakenedTests(patch: string): string[] {
     if (line.startsWith("diff --git ")) {
       flush();
       const match = / b\/(.+)$/.exec(line);
+      // A header this function cannot read must not pass as "no test touched".
+      if (!match) reasons.push("a file header in the patch could not be read");
       path = match?.[1] ?? "";
       continue;
     }
-    if (line.startsWith("deleted file mode")) deleted = true;
+    // A test file renamed away is gone as a test, whatever the new name is.
+    if (line.startsWith("deleted file mode") || (line.startsWith("rename from ") && isTestPath(line.slice(12)))) deleted = true;
     if (line.startsWith("+++") || line.startsWith("---")) continue;
     if (line.startsWith("-")) {
       if (ASSERTION.test(line.slice(1))) removed += 1;
     } else if (line.startsWith("+")) {
       const text = line.slice(1);
-      if (ASSERTION.test(text)) added += 1;
+      // A commented-out check is not a check.
+      if (ASSERTION.test(text) && !COMMENT.test(text)) added += 1;
       if (SKIP.test(text)) skips += 1;
     }
   }

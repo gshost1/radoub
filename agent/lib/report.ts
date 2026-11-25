@@ -158,14 +158,19 @@ export function outageReport(
   };
 }
 
+/** The longest patch a held report shows. A larger fix that needs approval is refused instead. */
+export const MAX_SHOWN_PATCH = 30_000;
+
 /** The report the host writes while a proposed fix waits for a person. */
 export function heldReport(
   run: RunRecord,
-  proposal: { message: string; verification: string; files: string[]; reasons: string[] },
+  proposal: { message: string; verification: string; files: string[]; reasons: string[]; patchSha256: string },
   patch: string,
 ): { title: string; body: string; labels: string[] } {
   const web = github().webUrl;
-  const max = 30_000;
+  const max = MAX_SHOWN_PATCH;
+  const fence = (text: string) => defang(text).replace(/~~~~/g, "~~~ ~");
+  const id = proposal.patchSha256.slice(0, 12);
   // The patch is repository text: fenced with a fence it cannot contain.
   const shown = (patch.length > max ? `${patch.slice(0, max)}\n… patch cut at ${max} characters` : patch).replace(/~~~~/g, "~~~ ~");
   const body = [
@@ -181,22 +186,24 @@ export function heldReport(
     "To decide, on the agent host:",
     "",
     "```",
-    `deploy/approve.sh '${run.address}' approve`,
-    `deploy/approve.sh '${run.address}' deny`,
+    `deploy/approve.sh '${run.address}' approve ${id}`,
+    `deploy/approve.sh '${run.address}' deny ${id}`,
     "```",
     "",
+    "The last word is the start of the patch's SHA-256. The decision applies to that patch only.",
+    "",
     "## Proposed commit",
-    defang(proposal.message.trim()),
+    "The commit message and the patch below are the model's text, shown as written.",
+    "",
+    "~~~~text",
+    fence(proposal.message.trim()),
+    "~~~~",
     "",
     `Files: ${proposal.files.map((f) => `\`${f.replace(/\`/g, "'")}\``).join(", ")}`,
-    "",
-    "<details><summary>Patch</summary>",
     "",
     "~~~~diff",
     defang(shown),
     "~~~~",
-    "",
-    "</details>",
     "",
     `<!-- radoub run=${run.address} -->`,
   ].join("\n");

@@ -37,6 +37,11 @@ function number(env: Env, name: string, fallback: number, min: number, max: numb
 export function sandboxLimits(env: Env = process.env): SandboxLimits {
   const network = env.RADOUB_SANDBOX_NETWORK?.trim() || undefined;
   if (network && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(network)) throw new Error("RADOUB_SANDBOX_NETWORK must be a Docker network name.");
+  // Left on Docker's default bridge a container can reach the host and its private network. That
+  // has to be asked for by name; forgetting the setting must not be enough.
+  if (!network && env.RADOUB_SANDBOX_OPEN_NETWORK !== "1") {
+    throw new Error("Set RADOUB_SANDBOX_NETWORK to the sandbox network (deploy/provision.sh creates it), or RADOUB_SANDBOX_OPEN_NETWORK=1 to accept the default bridge.");
+  }
   return {
     cpus: number(env, "RADOUB_SANDBOX_CPUS", 2, 0.25, 64, false),
     memoryMb: number(env, "RADOUB_SANDBOX_MEMORY_MB", 4096, 256, 262_144, true),

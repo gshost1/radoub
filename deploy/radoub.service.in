@@ -1,8 +1,9 @@
 [Unit]
 Description=radoub CI investigator (built with eve)
-After=network-online.target docker.service
+After=network-online.target docker.service radoub-firewall.service
 Wants=network-online.target
-Requires=docker.service
+# The agent does not start unless the sandbox firewall rules are in place.
+Requires=docker.service radoub-firewall.service
 
 [Service]
 User=@USER@

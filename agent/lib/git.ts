@@ -57,6 +57,23 @@ export async function fetchCommit(
   return stdout;
 }
 
+/**
+ * Applies `patch` to `base` in the host work tree and returns what it changes, as the host's own
+ * git sees it: the file list and a diff in a fixed format. The sandbox produced the patch, and
+ * the sandbox is not trusted to describe it. Needs no network: `base` was fetched for the run.
+ */
+export async function inspectPatch(address: string, base: string, patch: string): Promise<{ files: string[]; diff: string }> {
+  const dir = workDir(address);
+  await git(dir, ["checkout", "-q", "-f", "--detach", base]);
+  await git(dir, ["clean", "-qfdx"]);
+  await git(dir, ["apply", "--index", "--whitespace=nowarn", "-"], { input: patch });
+  const fixed = ["-c", "diff.mnemonicPrefix=false", "-c", "diff.noprefix=false", "-c", "core.quotePath=true", "-c", "color.ui=false"];
+  const names = await git(dir, [...fixed, "diff", "--cached", "--name-only", "-z", "--no-renames", base]);
+  const diff = await git(dir, [...fixed, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", base]);
+  await git(dir, ["reset", "-q", "--hard", base]);
+  return { files: names.split("\0").filter(Boolean), diff };
+}
+
 export async function remoteTip(dir: string, repo: string, branch: string): Promise<string | null> {
   const out = await git(dir, ["ls-remote", "origin", `refs/heads/${branch}`], { env: await gitAuthEnv(repo) });
   return out ? out.split(/\s+/)[0]! : null;

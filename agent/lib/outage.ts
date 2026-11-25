@@ -41,6 +41,8 @@ export interface Health {
   lastPollError?: { at: string; message: string };
   /** Failed turns since the last completed one, across all sessions. */
   consecutiveFailures: number;
+  /** The sessions those failures came from. */
+  failingSessions?: string[];
   /** Set when an outage closes: the next full poll looks back to here, then clears it. */
   catchUpSince?: string;
   lastOutage?: { since: string; until: string; kind: Outage["kind"]; probes: number };
@@ -92,17 +94,26 @@ export interface BreakerState {
 }
 
 /** Records a failed turn or session. Returns true when this failure opened an outage. */
-export function recordFailure(state: BreakerState, failure: Failure, now: Date, timing: ProbeTiming = DEFAULT_TIMING): boolean {
+/**
+ * `sessionId` matters for provider failures: one run that keeps failing (a prompt the provider
+ * chokes on, a request that always times out) must not stop the agent for everyone. The breaker
+ * opens on repeated failures only when they come from at least two sessions.
+ */
+export function recordFailure(state: BreakerState, failure: Failure, now: Date, timing: ProbeTiming = DEFAULT_TIMING, sessionId?: string): boolean {
   const kind = classify(failure);
   if (kind === "other") return false;
   state.health.lastModelError = failure;
   state.health.consecutiveFailures += 1;
+  if (sessionId && !state.health.failingSessions?.includes(sessionId)) {
+    state.health.failingSessions = [...(state.health.failingSessions ?? []), sessionId].slice(-20);
+  }
   if (state.outage) {
     // A failed probe: free the slot so the next one can go after the backoff.
     delete state.outage.probeAddress;
     return false;
   }
-  if (kind !== "auth" && state.health.consecutiveFailures < FAILURES_TO_OPEN) return false;
+  const sessions = state.health.failingSessions?.length ?? 0;
+  if (kind !== "auth" && (state.health.consecutiveFailures < FAILURES_TO_OPEN || sessions < 2)) return false;
   state.outage = {
     since: now.toISOString(),
     kind: kind === "auth" ? "auth" : "repeated-failures",
@@ -116,6 +127,7 @@ export function recordFailure(state: BreakerState, failure: Failure, now: Date, 
 /** Records a completed turn. Returns the outage it closed, if one was open. */
 export function recordCompletedTurn(state: BreakerState, now: Date): Outage | undefined {
   state.health.consecutiveFailures = 0;
+  delete state.health.failingSessions;
   state.health.lastModelOkAt = now.toISOString();
   const closed = state.outage;
   if (!closed) return undefined;

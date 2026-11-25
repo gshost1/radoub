@@ -60,7 +60,7 @@ a report. Work without asking questions; nobody reads this conversation.
    Put the commands you ran and their outcome in `verificationNotes`.
 
 When a follow-up message says CI finished on your fix commit, call `record_ci_result` with the
-values from the message. If it is still red and attempts remain, investigate the new failure the
+run and the commit from the message. If it is still red and attempts remain, investigate the new failure the
 same way and push another fix, then call `write_report` again.
 
 ## Rules

@@ -52,11 +52,22 @@ test("an auth failure opens the outage at once", () => {
 test("provider failures open the outage only after several turns in a row", () => {
   const s = fresh();
   for (let i = 1; i < FAILURES_TO_OPEN; i++) {
-    assert.equal(recordFailure(s, fail("MODEL_CALL_FAILED", 429), at(i * MIN)), false);
+    assert.equal(recordFailure(s, fail("MODEL_CALL_FAILED", 429), at(i * MIN), undefined, `s${i}`), false);
     assert.equal(s.outage, undefined);
   }
-  assert.equal(recordFailure(s, fail("MODEL_CALL_FAILED", 429), at(FAILURES_TO_OPEN * MIN)), true);
+  assert.equal(recordFailure(s, fail("MODEL_CALL_FAILED", 429), at(FAILURES_TO_OPEN * MIN), undefined, "s9"), true);
   assert.equal(s.outage?.kind, "repeated-failures");
+});
+
+test("one session failing over and over does not stop the agent for everyone", () => {
+  const s = fresh();
+  for (let i = 0; i < 12; i++) assert.equal(recordFailure(s, fail("MODEL_CALL_FAILED"), at(i * MIN), undefined, "poison"), false);
+  assert.equal(s.outage, undefined);
+  // A second session failing too is what an outage looks like.
+  assert.equal(recordFailure(s, fail("MODEL_CALL_FAILED"), at(13 * MIN), undefined, "other"), true);
+  // An auth failure needs no second witness.
+  const t = fresh();
+  assert.equal(recordFailure(t, fail("MODEL_CALL_FAILED", 401), at(0), undefined, "one"), true);
 });
 
 test("a completed turn in between resets the count", () => {

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 
 import { github, owner } from "./config.ts";
 import { decide, MAX_FIX_ATTEMPTS, runAddress, type Decision, type WorkflowRunEvent } from "./filter.ts";
+import { MAX_PROBES_PER_RUN } from "./lifecycle.ts";
 import { loadState, updateState, type RunRecord, type State } from "./state.ts";
 
 export interface Dispatch {
@@ -39,7 +40,13 @@ export function consider(ev: WorkflowRunEvent, botLogin: string, state: State, o
     return { kind: "investigate", decision, address, ev };
   }
   const key = `${decision.repo}#${decision.runId}.${ev.workflow_run!.run_attempt ?? 1}`;
-  if (state.followups[key] || !state.runs[decision.fix.address]) return { ignored: "duplicate or unknown follow-up" };
+  const fixed = state.runs[decision.fix.address];
+  if (state.followups[key] || !fixed) return { ignored: "duplicate or unknown follow-up" };
+  // Only the workflow that failed says whether the fix worked: a quick lint going green does not.
+  const workflowId = ev.workflow_run!.workflow_id;
+  if (fixed.workflowId !== undefined && workflowId !== undefined && fixed.workflowId !== workflowId) {
+    return { ignored: "another workflow on the fix commit" };
+  }
   return { kind: "followup", decision, key, ev };
 }
 
@@ -57,6 +64,7 @@ export async function accept(candidate: Candidate): Promise<Dispatch | { ignored
       sha: decision.sha,
       reportOnly: decision.reportOnly,
       workflow: `${wr.name ?? "?"} (${wr.event})`,
+      ...(wr.workflow_id !== undefined ? { workflowId: wr.workflow_id } : {}),
       createdAt: new Date().toISOString(),
       ...(wr.updated_at ? { failedAt: wr.updated_at } : {}),
       fixShas: [],
@@ -75,23 +83,26 @@ export async function accept(candidate: Candidate): Promise<Dispatch | { ignored
 
   const { decision, key } = candidate;
   const { fix } = decision;
+  const url = `${github().webUrl}/${decision.repo}/actions/runs/${decision.runId}`;
   const outcome = await updateState((s) => {
     if (s.followups[key]) return null;
     s.followups[key] = true;
     const run = s.runs[fix.address];
     if (!run) return null;
+    // The CI result is recorded here, by the host, from GitHub's own answer.
+    run.ci = { sha: decision.sha, conclusion: decision.conclusion as "success" | "failure", at: new Date().toISOString(), url };
+    run.followup = { key, tries: run.followup?.key === key ? run.followup.tries + 1 : 1 };
     if (decision.conclusion === "failure") run.ciRun = { runId: decision.runId, attempt: wr.run_attempt ?? 1 };
     return { attemptsLeft: MAX_FIX_ATTEMPTS - run.fixShas.length };
   });
   if (!outcome) return { ignored: "duplicate or unknown follow-up" };
-  const url = `${github().webUrl}/${decision.repo}/actions/runs/${decision.runId}`;
   const lines = [
     `CI finished on your fix commit.`,
     `run: ${fix.address}`,
     `commit: ${decision.sha}`,
     `conclusion: ${decision.conclusion}`,
     `ci run: ${url}`,
-    `Record it with record_ci_result.`,
+    `Record it with record_ci_result (run and commit).`,
   ];
   if (decision.conclusion === "failure") {
     lines.push(
@@ -186,13 +197,18 @@ export function takePendingNudges(): Promise<Dispatch[]> {
  */
 export function takeRequeues(asProbe: boolean): Promise<Dispatch[]> {
   return updateState((s) => {
+    const now = new Date().toISOString();
     const waiting = Object.values(s.runs)
       .filter((r) => r.requeue && !r.dryRun)
+      // One run must not be the probe forever: after a few tries a fresh run gets the turn.
+      .filter((r) => (asProbe ? (r.probes ?? 0) < MAX_PROBES_PER_RUN : (r.requeueAfter ?? "") <= now))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const taken = asProbe ? waiting.slice(0, 1) : waiting;
     return taken.map((run) => {
       run.requeue = false;
-      if (!asProbe) run.requeues = (run.requeues ?? 0) + 1;
+      if (asProbe) run.probes = (run.probes ?? 0) + 1;
+      else run.requeues = (run.requeues ?? 0) + 1;
+      run.restarts = (run.restarts ?? 0) + 1;
       run.modelRetries = 0;
       run.finishNudges = 0;
       delete run.nudge;
@@ -213,6 +229,15 @@ export function restoreRequeue(address: string, wasProbe: boolean): Promise<void
     const run = s.runs[address];
     if (!run) return;
     run.requeue = true;
-    if (!wasProbe) run.requeues = Math.max(0, (run.requeues ?? 1) - 1);
+    if (wasProbe) run.probes = Math.max(0, (run.probes ?? 1) - 1);
+    else run.requeues = Math.max(0, (run.requeues ?? 1) - 1);
+  });
+}
+
+/** Releases a CI result whose delivery failed, so the next poll sends it again. */
+export function releaseFollowup(address: string): Promise<void> {
+  return updateState((s) => {
+    const followup = s.runs[address]?.followup;
+    if (followup) delete s.followups[followup.key];
   });
 }
