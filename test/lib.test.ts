@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { checkFixPaths } from "../agent/lib/guards.ts";
+import { pickHistory, type PastRun } from "../agent/lib/history.ts";
+import { runnerKind, tailLog } from "../agent/lib/logs.ts";
+import { ciSection, defang, reportBody } from "../agent/lib/report.ts";
+import type { RunRecord } from "../agent/lib/state.ts";
+
+process.env.RADOUB_STATE_DIR = mkdtempSync(join(tmpdir(), "radoub-"));
+process.env.RADOUB_OWNER = "acme";
+process.env.RADOUB_REPORT_REPO = "acme/reports";
+const { dryRunIntake, intake, markModelFailure, markTurnCompleted, MAX_FINISH_NUDGES, MAX_MODEL_RETRIES, NUDGES, rememberSession, takePendingNudges } = await import(
+  "../agent/lib/intake.ts"
+);
+const { loadState } = await import("../agent/lib/state.ts");
+
+test("tailLog keeps the end and strips timestamps", () => {
+  const log = Array.from({ length: 10 }, (_, i) => `2026-10-30T01:02:03.4567890Z line ${i}`).join("\n") + "\n";
+  assert.equal(tailLog(log, 3), "… 7 earlier lines omitted\nline 7\nline 8\nline 9");
+});
+
+test("runnerKind", () => {
+  assert.equal(runnerKind(["macos-latest"]), "macos");
+  assert.equal(runnerKind(["self-hosted", "linux", "x64"]), "linux");
+  assert.equal(runnerKind(["ubuntu-latest"]), "linux");
+});
+
+test("checkFixPaths blocks workflows and empty fixes", () => {
+  assert.throws(() => checkFixPaths([]));
+  assert.throws(() => checkFixPaths([".github/workflows/test.yml"]));
+  checkFixPaths(["src/a.ts"]);
+});
+
+test("checkFixPaths blocks build output", () => {
+  assert.throws(() => checkFixPaths(["scripts/tests/__pycache__/t.cpython-311.pyc"]), /build output/);
+  assert.throws(() => checkFixPaths(["a.pyc"]), /build output/);
+  assert.throws(() => checkFixPaths(["web/node_modules/x/index.js"]), /build output/);
+  assert.throws(() => checkFixPaths([".build/debug/keys"]), /build output/);
+  checkFixPaths(["scripts/build/release.sh", "docs/node_modules.md"]);
+});
+
+const run: RunRecord = {
+  address: "acme/x#1.1",
+  repo: "acme/x",
+  runId: 1,
+  attempt: 1,
+  branch: "feat",
+  sha: "c".repeat(40),
+  reportOnly: false,
+  createdAt: "",
+  fixShas: ["d".repeat(40)],
+};
+
+test("report body links the fix and defangs mentions", () => {
+  const body = reportBody(run, { diagnosis: "cc @someone, broke", verification: "verified-locally" });
+  assert.match(body, /commit\/d{40}/);
+  assert.doesNotMatch(body, /@someone/);
+  assert.equal(defang("a@b"), "a@​b");
+  const updated = ciSection(body, "- `ddddddd`: green");
+  assert.match(updated, /## CI on the fix\n- `ddddddd`: green\n\n/);
+  assert.doesNotMatch(updated, /Pending\./);
+  assert.match(ciSection(updated, "- second"), /green\n- second/);
+});
+
+test("intake dedupes and routes follow-ups", async () => {
+  const ev = {
+    action: "completed",
+    repository: { full_name: "acme/x", default_branch: "main", owner: { login: "acme" } },
+    workflow_run: {
+      id: 7,
+      run_attempt: 1,
+      event: "push",
+      conclusion: "failure",
+      head_branch: "feat",
+      head_sha: "e".repeat(40),
+      actor: { login: "acme" },
+      triggering_actor: { login: "acme" },
+      head_repository: { full_name: "acme/x" },
+    },
+  };
+  const first = await intake(ev, "bot[bot]");
+  assert.ok("address" in first && first.address === "acme/x#7.1");
+  assert.ok("ignored" in (await intake(ev, "bot[bot]")));
+  assert.ok(loadState().runs["acme/x#7.1"]);
+});
+
+test("dry runs keep the scope rules, never dedupe, and propose fixes on main", async () => {
+  const ev = {
+    action: "completed",
+    repository: { full_name: "acme/x", default_branch: "main", owner: { login: "acme" } },
+    workflow_run: {
+      id: 8,
+      run_attempt: 1,
+      event: "push",
+      conclusion: "failure",
+      head_branch: "main",
+      head_sha: "f".repeat(40),
+      actor: { login: "acme" },
+      triggering_actor: { login: "acme" },
+      head_repository: { full_name: "acme/x" },
+    },
+  };
+  const a = await dryRunIntake(ev, "bot[bot]");
+  const b = await dryRunIntake(ev, "bot[bot]");
+  assert.ok("address" in a && "address" in b && a.address !== b.address);
+  const record = loadState().runs[a.address]!;
+  assert.equal(record.dryRun, true);
+  assert.equal(record.reportOnly, false);
+  assert.match(a.message, /DRY RUN/);
+  const stranger = { ...ev, workflow_run: { ...ev.workflow_run, actor: { login: "someone" } } };
+  assert.ok("ignored" in (await dryRunIntake(stranger, "bot[bot]")));
+  const fork = { ...ev, workflow_run: { ...ev.workflow_run, head_repository: { full_name: "someone/x" } } };
+  assert.ok("ignored" in (await dryRunIntake(fork, "bot[bot]")));
+});
+
+test("model errors queue a bounded number of resumes, each taken once", async () => {
+  await rememberSession("acme/x#7.1", "wrun_1");
+  assert.equal(await markModelFailure("wrun_unknown"), null);
+  for (let i = 0; i < MAX_MODEL_RETRIES; i++) {
+    assert.deepEqual(await markModelFailure("wrun_1"), { address: "acme/x#7.1", queued: true });
+    assert.deepEqual(await takePendingNudges(), [{ address: "acme/x#7.1", message: NUDGES.resume }]);
+    assert.deepEqual(await takePendingNudges(), []);
+  }
+  assert.deepEqual(await markModelFailure("wrun_1"), { address: "acme/x#7.1", queued: false });
+  assert.deepEqual(await takePendingNudges(), []);
+});
+
+test("a turn that ends without a report gets a bounded finish nudge", async () => {
+  await rememberSession("acme/x#7.1", "wrun_2");
+  for (let i = 0; i < MAX_FINISH_NUDGES; i++) {
+    assert.deepEqual(await markTurnCompleted("wrun_2"), { address: "acme/x#7.1", queued: true });
+    assert.equal(await markTurnCompleted("wrun_2"), null, "one nudge at a time");
+    assert.deepEqual(await takePendingNudges(), [{ address: "acme/x#7.1", message: NUDGES.finish }]);
+  }
+  assert.deepEqual(await markTurnCompleted("wrun_2"), { address: "acme/x#7.1", queued: false });
+  const { updateState } = await import("../agent/lib/state.ts");
+  await updateState((s) => {
+    s.runs["acme/x#7.1"]!.issueNumber = 1;
+    s.runs["acme/x#7.1"]!.finishNudges = 0;
+  });
+  assert.equal(await markTurnCompleted("wrun_2"), null, "a reported run is left alone");
+});
+
+test("pickHistory never looks past the failure and falls back to the default branch", () => {
+  const r = (id: number, sha: string, conclusion: string, createdAt: string, branch = "feat"): PastRun => ({
+    id, sha, branch, conclusion, createdAt,
+  });
+  const failure = { id: 10, sha: "bad", createdAt: "2026-10-29T12:00:00Z" };
+  const later = r(11, "fix", "success", "2026-10-29T13:00:00Z");
+  const branch = [later, r(10, "bad", "failure", "2026-10-29T12:00:00Z"), r(9, "bad", "success", "2026-10-29T11:00:00Z"), r(8, "old", "failure", "2026-10-29T10:00:00Z")];
+  const main = [r(5, "m2", "success", "2026-10-28T00:00:00Z", "main")];
+  const h = pickHistory(failure, branch, main, [r(9, "bad", "success", "2026-10-29T11:00:00Z")]);
+  // The pass on the same commit is a flake hint, not a last green; the later fix never shows.
+  assert.equal(h.lastGreen?.sha, "m2");
+  assert.deepEqual(h.recentRuns.map((x) => x.id), [9, 8]);
+  assert.deepEqual(h.sameCommitEarlierRuns.map((x) => x.id), [9]);
+  assert.equal(pickHistory(failure, [later], [], []).lastGreen, null);
+});
+
