@@ -56,6 +56,7 @@ export interface RunState {
   requeue?: boolean;
   requeues?: number;
   turns?: number;
+  tokens?: { input: number; output: number };
   ci?: { sha: string; conclusion: string };
   approval?: { interactionId: string; patchSha256?: string; reported?: boolean };
   approvedSha256?: string;

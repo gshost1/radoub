@@ -64,7 +64,7 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   session open. So the prototype's "restart the turn" workaround stays (bounded), and the host now
   writes the report when it runs out.
 - eve's failure events carry no HTTP status. radoub records the status in its own fetch wrapper.
-- Merging PRs is denied to this session (`gh pr merge`). PRs are stacked; merging is on the owner.
+- PRs #1 to #6 are squash-merged into `main` (2026-11-25).
 - Not done: a pushed fix whose CI result never arrives keeps its previous ledger line.
 - The network limit needs root once: `deploy/provision.sh` creates the sandbox network and firewall
   rules. Not run here (no root). The CPU, memory and process limits are checked on a real Docker
@@ -88,3 +88,9 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - eve 1.4.0, measured by the kit: after kill -9 mid model call a session resumes by itself about
   3 s after restart; a 429 on the compaction request is retried 3 times, then the turn fails and
   the session stays open (as documented). No eve bug found.
+- First runs on real models (2026-11-25), with `faultkit/radoub/live.ts`: one fault-free run each,
+  against the GitHub stand-in, the stub sandbox and the kit's sample project. All four fixed the
+  failure, pushed once and reported: `mercury-3` (11 requests, 12 s), and on OpenRouter's free tier
+  `ernie-5.5-flash-preview` (11, 21 s), `particle-1` (19 of which seven 429s, 38 s),
+  `nemotron-3.5-super-vl` (12 of which one 503, 228 s). About 72k to 86k input tokens per run.
+  The sample failure is one line; this says nothing yet about real failures.
