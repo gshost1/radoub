@@ -8,7 +8,7 @@
     "wrong": 0,
     "what": "past CI failures of one repository, replayed without pushing",
     "model": "deepseek-v4-pro",
-    "liveModel": "deepseek-v4.1-flash",
+    "liveModel": "mercury-3",
     "eve": "0.80.0"
   },
   "incident": {

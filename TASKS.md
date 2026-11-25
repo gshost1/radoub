@@ -94,3 +94,5 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   `ernie-5.5-flash-preview` (11, 21 s), `particle-1` (19 of which seven 429s, 38 s),
   `nemotron-3.5-super-vl` (12 of which one 503, 228 s). About 72k to 86k input tokens per run.
   The sample failure is one line; this says nothing yet about real failures.
+- Model for the live service: `mercury-3` (owner's choice, 2026-11-25). Example settings are in
+  `deploy/settings.example`. Not deployed yet.

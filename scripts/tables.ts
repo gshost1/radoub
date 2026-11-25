@@ -147,7 +147,7 @@ export function evalSection(history: History): string {
     "",
     `What was measured: ${e.what}. Source: ${e.source}.`,
     "",
-    `This was the prototype on eve ${e.eve}, and it ran on \`${e.model}\`, not on \`${e.liveModel}\`, the model the live service uses. It says nothing certain about the live model or about the code in this repository. It has not been repeated here.`,
+    `This was the prototype on eve ${e.eve}, and it ran on \`${e.model}\`, not on \`${e.liveModel}\`, the model chosen for the live service. It says nothing certain about that model or about the code in this repository. It has not been repeated here.`,
   ].join("\n");
 }
 
