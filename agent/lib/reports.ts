@@ -28,8 +28,26 @@ export function runMarker(address: string): string {
   return `<!-- radoub run=${address} -->`;
 }
 
-/** Creates the run's report issue, or replaces it. Returns where it is. */
-export async function upsertRunReport(address: string, content: IssueContent): Promise<{ where: string; updated: boolean }> {
+const LOCKS = Symbol.for("radoub.report.locks");
+const shared = globalThis as unknown as Record<symbol, Map<string, Promise<unknown>> | undefined>;
+
+/**
+ * Creates the run's report issue, or replaces it. Returns where it is. One writer at a time per
+ * run: the model's report, a host error report and a held-for-approval report can come at the same
+ * moment, and two of them finding "no issue yet" would create two.
+ */
+export function upsertRunReport(address: string, content: IssueContent): Promise<{ where: string; updated: boolean }> {
+  const locks = (shared[LOCKS] ??= new Map());
+  const work = () => upsertLocked(address, content);
+  const next = (locks.get(address) ?? Promise.resolve()).then(work, work);
+  locks.set(
+    address,
+    next.catch(() => {}),
+  );
+  return next;
+}
+
+async function upsertLocked(address: string, content: IssueContent): Promise<{ where: string; updated: boolean }> {
   const run = getRun(address);
   if (run.dryRun) {
     const saved = saveDryRunFile(address, ".md", `# ${content.title}\n\nlabels: ${content.labels.join(", ")}\n\n${content.body}\n`);

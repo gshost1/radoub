@@ -19,6 +19,8 @@ export interface RunRecord {
   reportOnly: boolean;
   /** Workflow name and trigger, for the task message. */
   workflow?: string;
+  /** The workflow that failed. Only its result on a fix commit counts as the fix's CI result. */
+  workflowId?: number;
   /** When radoub first saw the run. */
   createdAt: string;
   /** When the CI run itself finished, from GitHub. */
@@ -52,8 +54,10 @@ export interface RunRecord {
   verification?: string;
   /** The model reported the failure as a flake, with evidence. */
   flake?: boolean;
-  /** The latest CI result seen on one of our fix commits. */
-  ci?: { sha: string; conclusion: "success" | "failure"; at: string };
+  /** The latest CI result on one of our fix commits. Written by the host from GitHub's answer, never from the model. */
+  ci?: { sha: string; conclusion: "success" | "failure"; at: string; url?: string };
+  /** The CI follow-up being handled, so a failed delivery can be delivered again (bounded). */
+  followup?: { key: string; tries: number };
   /** The model reported again after a red CI result on its fix. */
   reportedAfterRedCi?: boolean;
   /** The latest outcome written to the ledger. */
@@ -67,10 +71,18 @@ export interface RunRecord {
     reasons: string[];
     patchPath: string;
     patchSha256: string;
+    /** The patch as the host's git shows it, for the report a person reads. */
+    shown?: string;
     at: string;
   };
   /** The open approval request for the proposed fix, while the turn waits on a person. */
-  approval?: { interactionId: string; at: string; reported?: boolean };
+  approval?: { interactionId: string; at: string; reported?: boolean; patchSha256?: string };
+  /** The patch a person approved. push_fix pushes a held fix only when it is exactly this one. */
+  approvedSha256?: string;
+  /** Patches a person denied. They cannot be proposed again. */
+  deniedSha256?: string[];
+  /** A fix of this run was held once: from then on every push of the run needs a person. */
+  guarded?: boolean;
   /** A host-side failure whose error report still has to be written. */
   pendingError?: Failure;
   /** The failure behind an agent-error outcome. */
@@ -78,6 +90,12 @@ export interface RunRecord {
   /** The run failed on the model, not on its own merits: dispatch it again once the model is back. */
   requeue?: boolean;
   requeues?: number;
+  /** Not before this time: a run that failed on the model waits before it is tried again. */
+  requeueAfter?: string;
+  /** Times this run went out as the outage probe. */
+  probes?: number;
+  /** Every restart of this run, of any kind. Never reset. */
+  restarts?: number;
   turns?: number;
   tokens?: { input: number; output: number };
 }

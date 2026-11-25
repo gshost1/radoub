@@ -4,7 +4,7 @@
 import { botLogin, owner, poll as pollConfig, probeTiming } from "./config.ts";
 import { supersededRuns, type WorkflowRunEvent } from "./filter.ts";
 import { appInstallations, installationTokenById, raw } from "./github.ts";
-import { accept, consider, forget, restoreRequeue, takePendingNudges, takeRequeues, type Candidate, type Dispatch } from "./intake.ts";
+import { accept, consider, forget, releaseFollowup, restoreRequeue, takePendingNudges, takeRequeues, type Candidate, type Dispatch } from "./intake.ts";
 import { applyWatchdog, flush, killSwitchOn } from "./lifecycle.ts";
 import { pollFinished, pollPlan, probeSent, type PollPlan } from "./outage.ts";
 import { loadState, updateState } from "./state.ts";
@@ -24,11 +24,25 @@ type Repo = NonNullable<WorkflowRunEvent["repository"]>;
 type Run = NonNullable<WorkflowRunEvent["workflow_run"]>;
 
 const MAX_PAGES = 3;
+const MAX_REPO_PAGES = 10;
+/** A tick that has not finished after this long is given up, so the next one can run. */
+const TICK_TIMEOUT_MS = 10 * 60_000;
+const SEND_TIMEOUT_MS = 2 * 60_000;
 const RUNNING = Symbol.for("radoub.poll.running");
 const shared = globalThis as unknown as Record<symbol, boolean | undefined>;
 
-async function completedRuns(token: string, repo: string, since: Date): Promise<Run[]> {
+function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} did not finish in ${Math.round(ms / 1000)} s`)), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Runs of one repository since `since`. `truncated` when there were more than the pages read. */
+async function completedRuns(token: string, repo: string, since: Date): Promise<{ runs: Run[]; truncated: boolean }> {
   const out: Run[] = [];
+  let truncated = false;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const { workflow_runs } = await raw<{ workflow_runs: Run[] }>(
       "GET",
@@ -37,15 +51,39 @@ async function completedRuns(token: string, repo: string, since: Date): Promise<
     );
     out.push(...workflow_runs);
     if (workflow_runs.length < 100) break;
+    truncated = page === MAX_PAGES;
   }
-  return out;
+  return { runs: out, truncated };
+}
+
+async function installationRepos(token: string): Promise<{ repos: Repo[]; truncated: boolean }> {
+  const repos: Repo[] = [];
+  for (let page = 1; page <= MAX_REPO_PAGES; page++) {
+    const { repositories } = await raw<{ repositories: Repo[] }>("GET", `/installation/repositories?per_page=100&page=${page}`, token);
+    repos.push(...repositories);
+    if (repositories.length < 100) return { repos, truncated: false };
+  }
+  return { repos, truncated: true };
+}
+
+/** Runs under investigation: dispatched, with no report and no outcome yet. */
+function inFlight(): number {
+  return Object.values(loadState().runs).filter((r) => !r.dryRun && !r.reported && !r.outcome && !r.pendingError && !r.requeue && !r.approval).length;
 }
 
 export async function runPoll(send: Send): Promise<PollSummary> {
   if (shared[RUNNING]) return { mode: "busy", dispatched: [], restarted: [], errors: [] };
   shared[RUNNING] = true;
   try {
-    return await tick(send);
+    return await within(tick(send), TICK_TIMEOUT_MS, "poll tick");
+  } catch (error) {
+    // A stuck tick must not stop polling for good, and must show on the heartbeat.
+    console.error("poll tick failed", error);
+    const at = new Date().toISOString();
+    await updateState((s) => {
+      s.health.lastPollError = { at, message: String((error as Error).message ?? error).slice(0, 300) };
+    }).catch(() => {});
+    return { mode: "hold", dispatched: [], restarted: [], errors: [String((error as Error).message ?? error).slice(0, 200)] };
   } finally {
     shared[RUNNING] = false;
   }
@@ -78,7 +116,7 @@ async function tick(send: Send): Promise<PollSummary> {
   let probeLeft = plan.mode === "probe" ? 1 : Infinity;
   const dispatch = async (item: Dispatch, onFail: () => Promise<void>, list: string[]): Promise<boolean> => {
     try {
-      await send(item.address, item.message);
+      await within(send(item.address, item.message), SEND_TIMEOUT_MS, `dispatch to ${item.address}`);
     } catch (error) {
       console.error("poll: dispatch failed", item.address, error);
       summary.errors.push(`dispatch ${item.address}`);
@@ -113,12 +151,19 @@ async function tick(send: Send): Promise<PollSummary> {
     for (const id of await appInstallations()) {
       if (probeLeft <= 0) break;
       const token = await installationTokenById(id);
-      const { repositories } = await raw<{ repositories: Repo[] }>("GET", "/installation/repositories?per_page=100", token);
+      const { repos: repositories, truncated: moreRepos } = await installationRepos(token);
+      if (moreRepos) complete = false;
       for (const repository of repositories) {
         if (probeLeft <= 0) break;
         let runs: Run[];
         try {
-          runs = await completedRuns(token, repository.full_name, plan.since);
+          const listed = await completedRuns(token, repository.full_name, plan.since);
+          runs = listed.runs;
+          // More runs than were read: the window is not covered, so the catch-up must stay open.
+          if (listed.truncated) {
+            complete = false;
+            summary.errors.push(`more runs than read in ${repository.full_name}`);
+          }
         } catch (error) {
           // One repository failing must not starve the ones after it.
           console.error("poll: listing runs failed", repository.full_name, error);
@@ -135,10 +180,17 @@ async function tick(send: Send): Promise<PollSummary> {
           if (candidate.kind === "investigate" && old.has(run.id)) continue;
           // During an outage only a fresh investigation can be the probe; CI results wait.
           if (plan.mode === "probe" && candidate.kind !== "investigate") continue;
+          if (candidate.kind === "investigate" && plan.mode === "all" && inFlight() >= config.maxInFlight) {
+            // Not recorded, so the next poll sees it again. The catch-up window stays open.
+            complete = false;
+            continue;
+          }
+          // A message to a session that waits for a person would withdraw the approval request.
+          if (candidate.kind === "followup" && loadState().runs[candidate.decision.fix.address]?.approval) continue;
           const item = await accept(candidate);
           if ("ignored" in item) continue;
           console.log(plan.mode === "probe" ? "poll: probing with" : "poll: dispatching", item.address);
-          await dispatch(item, () => (candidate.kind === "investigate" ? forget(item.address) : Promise.resolve()), summary.dispatched);
+          await dispatch(item, () => (candidate.kind === "investigate" ? forget(item.address) : releaseFollowup(item.address)), summary.dispatched);
         }
       }
     }
@@ -155,7 +207,7 @@ async function tick(send: Send): Promise<PollSummary> {
   await updateState((s) => {
     // The catch-up window after an outage is only done when every repository was listed.
     pollFinished(s, complete ? plan : { ...plan, mode: "hold" }, now);
-    if (!complete) s.health.lastPollError = { at: now.toISOString(), message: summary.errors.join("; ").slice(0, 300) };
+    if (summary.errors.length) s.health.lastPollError = { at: now.toISOString(), message: summary.errors.join("; ").slice(0, 300) };
   });
   return summary;
 }

@@ -43,18 +43,10 @@ if [ "$(/opt/node/bin/node --version 2>/dev/null || true)" != "$NODE_VERSION" ];
   tar -xJf "$TMP/$tarball" -C /opt/node --strip-components=1
 fi
 
-# The sandbox network: containers on it reach the internet (tests install packages) but not each
-# other, not this host, and not private or link-local ranges (other machines, cloud metadata).
-log "sandbox network $network ($subnet)"
-docker network inspect "$network" >/dev/null 2>&1 ||
-  docker network create --driver bridge --subnet "$subnet" -o com.docker.network.bridge.enable_icc=false "$network" >/dev/null
-rule() { iptables -C "$@" 2>/dev/null || iptables -I "$@"; }
-for range in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
-  rule DOCKER-USER -s "$subnet" -d "$range" -j DROP
-done
-# Traffic to the host itself does not pass DOCKER-USER: block it on INPUT. DNS goes to Docker's
-# embedded resolver, which is not affected.
-rule INPUT -s "$subnet" -j DROP
-echo "   Rules are in place now. Persist them across reboots with the host's own firewall tooling."
+log "sandbox network and firewall rules, now and at every boot"
+install -m 755 firewall.sh /usr/local/sbin/radoub-firewall
+sed -e "s|@NETWORK@|$network|g" -e "s|@SUBNET@|$subnet|g" radoub-firewall.service.in >/etc/systemd/system/radoub-firewall.service
+systemctl daemon-reload
+systemctl enable --now radoub-firewall.service
 
 log "done. Next: put the settings file at $config/radoub.env (see deploy/settings.example), then deploy."

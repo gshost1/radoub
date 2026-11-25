@@ -47,7 +47,7 @@ export function ledgerLine(run: RunRecord, outcome: Outcome, now: Date, code?: s
     ...(run.firstPushAt ? { secondsDetectToPush: seconds(run.createdAt, run.firstPushAt) } : {}),
     ...(outcome === "fix-green" ? { secondsToGreen: seconds(run.createdAt, at) } : {}),
     turns: run.turns ?? 0,
-    resumes: (run.modelRetries ?? 0) + (run.finishNudges ?? 0) + (run.requeues ?? 0),
+    resumes: run.restarts ?? 0,
     tokens: { input: run.tokens?.input ?? 0, output: run.tokens?.output ?? 0 },
     fixes: run.fixShas.length,
   };

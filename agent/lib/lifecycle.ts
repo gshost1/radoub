@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { probeTiming, stateDir } from "./config.ts";
 import { appendLedger, ledgerLine } from "./ledger.ts";
-import { classify, DEFAULT_TIMING, recordCompletedTurn, recordFailure, type Failure, type Outage, type ProbeTiming } from "./outage.ts";
+import { classify, DEFAULT_TIMING, probeDelayMs, recordCompletedTurn, recordFailure, type Failure, type Outage, type ProbeTiming } from "./outage.ts";
 import { agentErrorReport, heldReport, outageReport } from "./report.ts";
 import { upsertOutageAlert, upsertRunReport } from "./reports.ts";
 import { findRunBySession, loadState, updateState, type RunRecord, type State } from "./state.ts";
@@ -17,6 +17,10 @@ export const MAX_MODEL_RETRIES = 3;
 export const MAX_FINISH_NUDGES = 2;
 /** Times a run that failed on the model is dispatched again after the model is back. */
 export const MAX_REQUEUES = 2;
+/** Times one run may be the outage probe before another run is tried. */
+export const MAX_PROBES_PER_RUN = 2;
+/** Times a CI result is delivered again after the turn that handled it failed. */
+export const MAX_FOLLOWUP_TRIES = 3;
 
 /** A file whose presence stops all dispatching and pushing. Remove it to resume. */
 export function killSwitchPath(): string {
@@ -54,21 +58,29 @@ export function applyFailed(
   const run = findRunBySession(state, sessionId);
   const kind = classify(failure);
   const wasOpen = state.outage !== undefined;
-  const opened = recordFailure(state, failure, now, timing);
+  const opened = recordFailure(state, failure, now, timing, sessionId);
   if (!run) return { opened, resumeQueued: false };
   delete run.nudge;
-  // The run already has its outcome: a failure in a later turn (a CI follow-up) changes nothing.
-  if (hasReport(run) && run.fixShas.length === 0) return { address: run.address, opened, resumeQueued: false };
+  // The run has its report. A failure in a later turn (handling a CI result) must not replace the
+  // diagnosis with an error. The CI result is released so the next poll delivers it again.
+  if (hasReport(run)) {
+    const followup = run.followup;
+    if (followup && followup.tries < MAX_FOLLOWUP_TRIES) delete state.followups[followup.key];
+    return { address: run.address, opened, resumeQueued: false };
+  }
 
   const retriesLeft = (run.modelRetries ?? 0) < MAX_MODEL_RETRIES;
   if (kind === "model" && !sessionEnded && !wasOpen && !opened && retriesLeft) {
     run.modelRetries = (run.modelRetries ?? 0) + 1;
+    run.restarts = (run.restarts ?? 0) + 1;
     run.nudge = "resume";
     return { address: run.address, opened, resumeQueued: true };
   }
   run.pendingError = failure;
   // A model-side failure says nothing about the run: keep it for when the model is back.
   run.requeue = kind !== "other" && !run.dryRun && (run.requeues ?? 0) < MAX_REQUEUES;
+  // Not at once: the provider gets time to recover, longer after each try.
+  if (run.requeue) run.requeueAfter = new Date(now.getTime() + probeDelayMs(run.requeues ?? 0, timing)).toISOString();
   return { address: run.address, opened, resumeQueued: false };
 }
 
@@ -95,6 +107,7 @@ export function applyCompleted(state: State, sessionId: string, now: Date): Comp
     return { address: run.address, closed, finish: "exhausted" };
   }
   run.finishNudges = (run.finishNudges ?? 0) + 1;
+  run.restarts = (run.restarts ?? 0) + 1;
   run.nudge = "finish";
   return { address: run.address, closed, finish: "queued" };
 }
@@ -186,7 +199,7 @@ async function flushOnce(): Promise<void> {
     const { approval, proposal } = run;
     if (!approval || approval.reported || !proposal || run.dryRun) continue;
     try {
-      const patch = readFileSync(proposal.patchPath, "utf8");
+      const patch = proposal.shown ?? readFileSync(proposal.patchPath, "utf8");
       await upsertRunReport(run.address, heldReport(run, proposal, patch));
     } catch (error) {
       console.error("held-for-approval report failed; will retry", run.address, error);
@@ -195,12 +208,8 @@ async function flushOnce(): Promise<void> {
     await updateState((s) => {
       const r = s.runs[run.address];
       if (!r?.approval || r.approval.interactionId !== approval.interactionId) return;
+      // No ledger line yet: nothing has been pushed. The outcome is written when a person decides.
       r.approval.reported = true;
-      // A held macOS fix is an outcome of its own; other held fixes get theirs when decided.
-      if (proposal.verification === "unverified-macos" && r.outcome !== "unverified-macos") {
-        r.outcome = "unverified-macos";
-        appendLedger(ledgerLine(r, "unverified-macos", new Date()));
-      }
     });
     console.error("fix held for approval", run.address, proposal.reasons.join("; "));
   }

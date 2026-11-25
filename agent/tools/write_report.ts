@@ -22,6 +22,7 @@ export default defineTool({
   }),
   async execute({ run: address, summary, diagnosis, verification, verificationNotes, flake }, ctx) {
     const run = getRunFor(address, ctx.session.id);
+    if (run.approval) throw new Error("A fix of this run is waiting for a person's decision. Write the report after push_fix returns.");
     const title = reportTitle(run, summary);
     const body = reportBody(run, { diagnosis, verification, verificationNotes });
     const labels = ["ci-failure", verification, ...(flake && run.fixShas.length === 0 ? ["flake"] : [])];

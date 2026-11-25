@@ -75,7 +75,9 @@ export function parseModelConfig(env: Env, readKey: (path: string) => string): M
 
   const baseUrl = env.RADOUB_MODEL_BASE_URL?.trim().replace(/\/+$/, "");
   if (!baseUrl) return common;
-  if (!/^https?:\/\//.test(baseUrl)) throw new Error("RADOUB_MODEL_BASE_URL must be an http(s) URL.");
+  // The API key travels to this host. Plain http is for a local test server only.
+  const local = env.RADOUB_TEST_MODE === "1" && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(baseUrl);
+  if (!baseUrl.startsWith("https://") && !local) throw new Error("RADOUB_MODEL_BASE_URL must be an https URL.");
 
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(jsonObject(env, "RADOUB_MODEL_HEADERS"))) {

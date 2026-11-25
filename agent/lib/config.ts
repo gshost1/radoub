@@ -112,6 +112,8 @@ export interface PollConfig {
   maxLookbackMs: number;
   /** A dispatched run with no report after this long gets a host-written error report. */
   runDeadlineMs: number;
+  /** The most runs under investigation at once; further red runs wait for the next poll. */
+  maxInFlight: number;
 }
 
 /** The most fix commits the agent pushes to one branch in 24 hours, across all runs on it. */
@@ -130,5 +132,6 @@ export function poll(env: Env = process.env): PollConfig {
     lookbackMs: int(env, "RADOUB_LOOKBACK_MINUTES", 120, 5, 7 * 24 * 60) * 60_000,
     maxLookbackMs: int(env, "RADOUB_MAX_LOOKBACK_HOURS", 72, 1, 30 * 24) * 3_600_000,
     runDeadlineMs: int(env, "RADOUB_RUN_DEADLINE_MINUTES", 180, 5, 7 * 24 * 60) * 60_000,
+    maxInFlight: int(env, "RADOUB_MAX_IN_FLIGHT", 3, 1, 50),
   };
 }

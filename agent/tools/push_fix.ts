@@ -46,7 +46,9 @@ export default defineTool({
       const run = loadState().runs[address];
       // Anything that is not a real, proposed push is refused by execute with a clear message.
       if (!run || run.sessionId !== session.id || run.dryRun || !run.proposal) return "not-applicable";
-      return run.proposal.reasons.length > 0 ? "user-approval" : "not-applicable";
+      if (run.proposal.reasons.length === 0) return "not-applicable";
+      // Asked once per patch: a person's yes covers exactly the patch it was given for.
+      return run.approvedSha256 === run.proposal.patchSha256 ? "not-applicable" : "user-approval";
     },
     prompt: ({ input }) => {
       const run = loadState().runs[input.run];
@@ -71,6 +73,11 @@ export default defineTool({
       const patch = readFileSync(proposal.patchPath, "utf8");
       if (createHash("sha256").update(patch).digest("hex") !== proposal.patchSha256) {
         throw new Error("The recorded patch changed on disk. Call propose_fix again.");
+      }
+      // The approval policy asked a person, but what they approved is checked here, at the push:
+      // the proposal may have changed since the request went out.
+      if (proposal.reasons.length > 0 && !run.dryRun && run.approvedSha256 !== proposal.patchSha256) {
+        throw new Error("This fix needs a person's approval and this exact patch does not have it. Call push_fix again to ask.");
       }
 
       if (run.dryRun) {
@@ -110,6 +117,7 @@ export default defineTool({
         r.firstPushAt ??= new Date().toISOString();
         delete r.proposal;
         delete r.approval;
+        delete r.approvedSha256;
         s.fixes[sha] = { address, repo: run.repo, branch: run.branch, attempt: r.fixShas.length, at: new Date().toISOString() };
       });
       return {

@@ -1,0 +1,13 @@
+[Unit]
+Description=radoub sandbox network and firewall rules
+After=docker.service
+Requires=docker.service
+Before=radoub.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/radoub-firewall @NETWORK@ @SUBNET@
+
+[Install]
+WantedBy=multi-user.target

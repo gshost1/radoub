@@ -56,8 +56,11 @@ function status(): Record<string, unknown> {
   const state = loadState();
   const runs = Object.values(state.runs).filter((r) => !r.dryRun);
   const { alertToClose: _alert, ...health } = state.health;
+  // The poll runs every minute. If it has not finished one for five, something holds it.
+  const pollStale = health.lastPollAt !== undefined && Date.now() - Date.parse(health.lastPollAt) > 5 * 60_000;
   return {
-    ok: !state.outage && !health.lastPollError,
+    ok: !state.outage && !health.lastPollError && !pollStale,
+    pollStale,
     now: new Date().toISOString(),
     killSwitch: killSwitchOn(),
     ...health,
@@ -76,7 +79,7 @@ function status(): Record<string, unknown> {
       inFlight: runs.filter((r) => !r.outcome && !r.reported && !r.pendingError).length,
       waitingForModel: runs.filter((r) => r.requeue).length,
       reportsOwed: runs.filter((r) => r.pendingError).length,
-      heldForApproval: runs.filter((r) => r.approval).map((r) => ({ run: r.address, since: r.approval!.at, reasons: r.proposal?.reasons ?? [] })),
+      heldForApproval: runs.filter((r) => r.approval).map((r) => ({ run: r.address, since: r.approval!.at, patch: r.approval!.patchSha256?.slice(0, 12) ?? null, reasons: r.proposal?.reasons ?? [] })),
     },
   };
 }
@@ -140,7 +143,7 @@ export default defineChannel<undefined, void, { address: string }>({
     POST("/ci/approve", async (request, { from }) => {
       const refused = refuse(request);
       if (refused) return refused;
-      let input: { run?: unknown; decision?: unknown; note?: unknown };
+      let input: { run?: unknown; decision?: unknown; note?: unknown; patch?: unknown };
       try {
         input = (await request.json()) as typeof input;
       } catch {
@@ -152,6 +155,12 @@ export default defineChannel<undefined, void, { address: string }>({
       }
       const run = loadState().runs[address];
       if (!run?.approval) return new Response("no fix is held for that run", { status: 404 });
+      // The decision names the patch it is for, as shown in the report.
+      const { patch } = input;
+      const held = run.approval.patchSha256 ?? "";
+      if (typeof patch !== "string" || patch.length < 12 || !held.startsWith(patch.toLowerCase())) {
+        return new Response("need patch: the start of the held patch's SHA-256, as shown in the report", { status: 409 });
+      }
       const answer = { interactionId: run.approval.interactionId, optionId: decision, ...(note ? { text: note.slice(0, 500) } : {}) };
       try {
         await from(address).respond([answer], { auth: OPERATOR_AUTH });
@@ -228,7 +237,9 @@ export default defineChannel<undefined, void, { address: string }>({
         const held = await updateState((s) => {
           const run = findRunBySession(s, ctx.session.id);
           if (!run) return false;
-          run.approval = { interactionId: event.data.interactionId, at: new Date().toISOString() };
+          // What the person is asked about: this patch, and no other.
+          run.approval = { interactionId: event.data.interactionId, at: new Date().toISOString(), patchSha256: run.proposal?.patchSha256 };
+          run.guarded = true;
           return true;
         });
         if (held) await flush();
@@ -240,6 +251,9 @@ export default defineChannel<undefined, void, { address: string }>({
           const run = findRunBySession(s, ctx.session.id);
           if (run?.approval?.interactionId !== event.data.interactionId) return;
           console.error("approval settled", run.address, event.data.outcome);
+          const sha = run.approval.patchSha256;
+          if (sha && event.data.outcome === "accepted") run.approvedSha256 = sha;
+          if (sha && event.data.outcome === "declined") run.deniedSha256 = [...(run.deniedSha256 ?? []), sha].slice(-20);
           delete run.approval;
         });
       });
