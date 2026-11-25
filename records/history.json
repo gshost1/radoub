@@ -1,0 +1,29 @@
+{
+  "note": "Figures about the prototype that came before this repository. They were not produced by the code here and cannot be regenerated from it. Kept as data so the README renders them from one place, with where each came from.",
+  "eval": {
+    "source": "the prototype's own notes of a dry-run evaluation on 2026-10-31",
+    "cases": 10,
+    "correct": 7,
+    "half": 3,
+    "wrong": 0,
+    "what": "past CI failures of one repository, replayed without pushing",
+    "model": "deepseek-v4-pro",
+    "liveModel": "deepseek-v4.1-flash",
+    "eve": "0.80.0"
+  },
+  "incident": {
+    "source": "the prototype's service journal on its host, read on 2026-11-24",
+    "activeSince": "2026-10-31",
+    "dispatchedFrom": "2026-10-31",
+    "dispatchedTo": "2026-11-06",
+    "runsDispatched": 21,
+    "sessionsFailed": 25,
+    "reportsWritten": 0,
+    "lookbackHours": 2,
+    "errors": [
+      { "count": 22, "status": 403, "message": "Workspace access denied" },
+      { "status": 400, "message": "MissingSessionID: Request is missing x-opencode-session and cannot be routed efficiently" },
+      { "status": 400, "message": "invalid thinking: only type=enabled is allowed for this model" }
+    ]
+  }
+}

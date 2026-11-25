@@ -1,0 +1,160 @@
+# radoub
+
+An unattended agent that fixes its owner's red CI runs, with a public record of how it holds up when things break, and the kit that produced that record. Built with [eve](https://eve.dev).
+
+*Radoub* is the French word for repairing a ship's hull.
+
+## What it does
+
+radoub watches the GitHub repositories of one owner. When a CI run goes red on the owner's own push or pull request, it:
+
+1. clones the failing commit into a Docker sandbox,
+2. reads the log of the failing job,
+3. reruns the failing test,
+4. pushes one fix commit to the same branch,
+5. writes a report as an issue in a private report repository.
+
+Nobody watches it work. So the part that matters is what happens when it cannot do its job: the model provider is down, the process is killed, the same event arrives twice. Every run must end in exactly one report, and no fix may be pushed twice. The [fault kit](#fault-kit) tests that, and its results are below.
+
+```mermaid
+flowchart TD
+  A[Red CI run on the owner's own push] -->|poll, every minute| B{In scope?}
+  B -->|no| X[Ignored]
+  B -->|yes| C{Outage open or stop file present?}
+  C -->|yes| W[Nothing dispatched, nothing marked as handled]
+  C -->|no| S[One eve session for the run]
+  S --> D[Docker sandbox: the failing commit, no credentials]
+  D --> F{A fix?}
+  F -->|verified, tests left alone| P[One commit pushed to the same branch]
+  F -->|not verified, or weakens a test| H[Held for a person]
+  F -->|none| R[Report issue]
+  P --> R
+  H --> R
+  S -. the model fails .-> E[Host writes an error report]
+  E --> O[Outage breaker: one alert, probes with backoff]
+  O -. first completed turn .-> C
+```
+
+## What it is allowed to do
+
+- Read CI runs, jobs and logs of the repositories its GitHub App is installed on.
+- Run the failing commit in a sandbox container with CPU, memory and process limits. The container has no token and no key.
+- Push **one fix commit at a time to the branch that failed**, as a fast-forward.
+- Write issues in one report repository.
+
+## What it refuses to do
+
+These are checks in code, not instructions to the model.
+
+- Act on anyone else's code. The run's actor and triggering actor must be the owner, and the head commit must be in the same repository. Forks are ignored.
+- Push to the default branch, `main` or `master`. There it diagnoses and reports only.
+- Force-push. A push is refused if the branch moved since the run.
+- Change anything under `.github/`. The check runs on the host, on the exact commit about to be pushed.
+- Open, comment on, or merge pull requests. Comment on issues anywhere but its own reports.
+- Push a fix that **weakens a test** (checking lines removed, a skip marker added, a test file deleted) or that it **could not verify**. Such a fix waits for a person, through eve's approval request. The check for weakened tests is a heuristic: it decides only whether a person looks first.
+- Push more than two fixes for one run, or more than three a day to one branch.
+- Act on a run id the model made up. A tool only works on the run its own session was started for.
+- Do anything at all while the stop file exists (`STOP` in its state directory).
+
+## What happens when it fails
+
+- **A run cannot finish.** The session died, the model kept failing, the model stopped without a report, or the run went silent past a deadline. The host writes an `agent-error` report for that run with the error code, the provider's HTTP status and the upstream message. No model is involved in writing it.
+- **The model provider is the problem.** A 401 or 403, or three failed turns in a row with none completing, opens an outage. There is one alert issue. The poll stops dispatching and stops marking runs as handled. After 30 minutes one run goes through as a probe; the wait doubles up to 6 hours. The first completed turn closes the outage, and the poll then looks back to the start of the outage, up to a cap.
+- **A run failed because of the provider.** It is kept and investigated again when the model answers. The new report replaces the error report in the same issue.
+- **Is it alive?** `GET /ci/status` on the agent host answers with the last time the model answered, the last dispatch, the last poll, the outage state and the fixes waiting for approval.
+
+## Fault kit
+
+`faultkit/` runs a built eve agent against a scripted mock model server, injects one fault per scenario, and checks invariants. The mock model (`mock-model.ts`) and the process control (`agent-process.ts`) work for any eve agent; `faultkit/radoub/` is the first user.
+
+<!-- generated:faultkit:start -->
+Not run yet.
+<!-- generated:faultkit:end -->
+
+Run it: `npm ci && npm run build:stub && npm run faultkit`. Results go to `faultkit/results.json`.
+
+## Live record
+
+<!-- generated:ledger:start -->
+No live runs yet. This table is generated from `runs.jsonl` and stays empty until the agent has handled real CI failures.
+<!-- generated:ledger:end -->
+
+Each run appends a line to `runs.jsonl` when it reaches an outcome. The last line for a run is its outcome. `npm run readme` regenerates the tables in this file; CI fails if they are out of date.
+
+## The evaluation that exists
+
+One evaluation was run, with the prototype that came before this repository.
+
+<!-- generated:eval:start -->
+| Cases | Correct | Half right | Wrong |
+|---:|---:|---:|---:|
+| 10 | 7 | 3 | 0 |
+
+What was measured: past CI failures of one repository, replayed without pushing. Source: the prototype's own notes of a dry-run evaluation on 2026-10-31.
+
+This was the prototype on eve 0.80.0, and it ran on `deepseek-v4-pro`, not on `deepseek-v4.1-flash`, the model the live service uses. It says nothing certain about the live model or about the code in this repository. It has not been repeated here.
+<!-- generated:eval:end -->
+
+## What went wrong before
+
+The prototype ran as a service for three weeks and did no work, and nothing said so.
+
+<!-- generated:incident:start -->
+| What | Value |
+|---|---:|
+| Service reported "active" since | 2026-10-31 |
+| Red runs dispatched (2026-10-31 to 2026-11-06) | 21 |
+| Sessions that failed on a model call | 25 |
+| Reports written for those runs | 0 |
+| How far back the poll looked for missed runs | 2 h |
+
+Errors from the model provider:
+
+- 22 × `403 Workspace access denied`
+- `400 MissingSessionID: Request is missing x-opencode-session and cannot be routed efficiently`
+- `400 invalid thinking: only type=enabled is allowed for this model`
+
+Source: the prototype's service journal on its host, read on 2026-11-24.
+<!-- generated:incident:end -->
+
+**The cause.** The provider refused the service's credential. Two requests were also malformed: a routing header was missing, and a reasoning setting was sent that the model does not accept.
+
+**Why nobody noticed.** A session that died on a model call wrote no report and raised no alert. The poll loop kept running, so the service looked healthy. Each red run was recorded as handled the moment it was dispatched, so it was never tried again, and the poll only looked two hours back.
+
+**What changed.** A dead session now produces a report from the host. A refused credential opens an outage with one alert, and the poll stops marking runs as handled until the model answers again. Runs from the outage window are picked up afterwards. The routing header and the request body are checked by a test that sends real requests to a local server. The `auth-403` scenario in the fault kit replays this failure.
+
+**What is still unproven.** The current code has not yet run against a real model or against GitHub itself. The fault kit results above were measured against local stand-ins, and the live record is empty.
+
+## Run it
+
+Requirements: Node 24, Docker, a GitHub App installed on the repositories to watch (read access to Actions and metadata, write access to contents and to issues of the report repository; no pull request permission), and a model endpoint.
+
+```sh
+npm ci
+npm run typecheck && npm test
+npm run build          # builds the sandbox image, needs Docker
+npm start              # serves on 127.0.0.1 only
+```
+
+Every setting is an environment variable. `deploy/settings.example` lists them all. `deploy/deploy.sh` ships, builds and restarts the service on a host in one command; `deploy/provision.sh` prepares the host once, including a sandbox network that cannot reach the host or private address ranges.
+
+| Path | What is there |
+|---|---|
+| `agent/` | The eve agent: poll schedule, `ci` channel, tools, sandbox |
+| `agent/lib/` | The logic as plain functions: scope filter, outage breaker, run lifecycle, guards, ledger |
+| `faultkit/` | Mock model, process control, scenarios |
+| `test/` | Unit tests for everything in `agent/lib/` |
+| `deploy/` | Host setup, service unit, settings template |
+| `scripts/` | README table generator, Docker limits check |
+
+## Limits
+
+- One process, one host. State is a JSON file and eve's local workflow store.
+- Jobs that need macOS are diagnosed from the log only. Their fixes always wait for a person.
+- The sandbox network rules need root on the host and are set by `deploy/provision.sh`. They are not part of what CI checks.
+- A fix whose CI result never arrives keeps its earlier line in the ledger.
+- During an outage a probe needs a red run to send. With no red run, the outage stays open until one appears.
+
+## License
+
+Apache-2.0.

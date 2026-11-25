@@ -15,7 +15,9 @@
     "test": "node --test --experimental-strip-types 'test/*.test.ts'",
     "typecheck": "tsc --noEmit",
     "build:stub": "RADOUB_SANDBOX=local-stub RADOUB_TEST_MODE=1 eve build",
-    "faultkit": "node --experimental-strip-types faultkit/radoub/run.ts"
+    "faultkit": "node --experimental-strip-types faultkit/radoub/run.ts",
+    "readme": "node --experimental-strip-types scripts/readme.ts",
+    "readme:check": "node --experimental-strip-types scripts/readme.ts --check"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "3.0.92",
