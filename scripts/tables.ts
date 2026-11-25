@@ -4,6 +4,9 @@ import { latestPerRun, OUTCOMES, type LedgerLine, type Outcome } from "../agent/
 
 export interface FaultKitResults {
   generatedAt?: string;
+  date?: string;
+  /** False when only some scenarios were run. */
+  complete?: boolean;
   eveVersion?: string;
   /** What the scenarios ran against instead of the real thing. */
   stubs?: Record<string, string> | string[] | string;
@@ -87,9 +90,11 @@ export function faultKitSection(results: FaultKitResults | undefined): string {
         ? results.stubs.join("; ")
         : results.stubs
           ? Object.entries(results.stubs)
+              .filter(([what, how]) => what !== "note" && typeof how === "string")
               .map(([what, how]) => `${what}: ${how}`)
               .join("; ")
           : "";
+  const when = results.generatedAt ?? results.date;
   const rows = results.scenarios.map((s) => {
     const checks = s.checks ?? [];
     const failed = checks.filter((c) => !c.ok).map((c) => c.name);
@@ -97,11 +102,12 @@ export function faultKitSection(results: FaultKitResults | undefined): string {
     return `| \`${cell(s.name)}\` | ${cell(s.fault ?? s.title ?? "")} | ${verdict} | ${checks.filter((c) => c.ok).length}/${checks.length} |`;
   });
   return [
-    `${passed} of ${results.scenarios.length} scenarios pass${results.generatedAt ? `, run ${results.generatedAt.slice(0, 10)}` : ""}${results.eveVersion ? ` on eve ${results.eveVersion}` : ""}.`,
+    `${passed} of ${results.scenarios.length} scenarios pass${when ? `, run ${when.slice(0, 10)}` : ""}${results.eveVersion ? ` on eve ${results.eveVersion}` : ""}.`,
     "",
     "| Scenario | Fault injected | Result | Checks passed |",
     "|---|---|---|---:|",
     ...rows,
+    ...(results.complete === false ? ["", "This was a partial run: not every scenario is listed."] : []),
     ...(stubs ? ["", `Every scenario ran against stand-ins, not the real services. ${stubs}.`.replace(/\.\.$/, ".")] : []),
   ].join("\n");
 }

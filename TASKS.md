@@ -26,14 +26,14 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [x] Request-shape test against a local fake OpenAI-compatible server
 
 ## E. Fault kit
-- [ ] Scripted mock model server and runner, usable against any eve agent
-- [ ] kill -9 mid-turn, then restart
-- [ ] Stream cut mid-response
-- [ ] 429 during compaction
-- [ ] 401/403 from the provider
-- [ ] Upstream hang past the timeout
-- [ ] Same red run delivered twice
-- [ ] Machine-readable result per scenario, stubs marked
+- [x] Scripted mock model server and runner, usable against any eve agent
+- [x] kill -9 mid-turn, then restart
+- [x] Stream cut mid-response
+- [x] 429 during compaction
+- [x] 401/403 from the provider
+- [x] Upstream hang past the timeout
+- [x] Same red run delivered twice
+- [x] Machine-readable result per scenario, stubs marked
 
 ## F. Ledger
 - [x] `runs.jsonl`, one line per outcome, fixed outcome set (last line per run wins)
@@ -82,3 +82,9 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   to `.gitattributes` or `.gitmodules` is held.
 - Scan of tree and history: no secrets, hostnames or IPs. Early commits of this file contain the
   owner's first name; the tree does not any more.
+- Fault kit: 11 scenarios (9 faults, 2 approval holds), all against stand-ins. Writing them found two
+  radoub bugs, fixed with tests: a run listed twice in one GitHub answer was never dispatched; a
+  kill between the push and its record lost the fix.
+- eve 1.4.0, measured by the kit: after kill -9 mid model call a session resumes by itself about
+  3 s after restart; a 429 on the compaction request is retried 3 times, then the turn fails and
+  the session stays open (as documented). No eve bug found.

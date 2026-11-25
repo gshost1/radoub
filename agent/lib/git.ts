@@ -1,6 +1,6 @@
 // Host-side git: fetch the failing commit and push fix commits. The sandbox never sees a token.
 import { execFile } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -82,6 +82,31 @@ export async function remoteTip(dir: string, repo: string, branch: string): Prom
 }
 
 /**
+ * Looks for a fix that is already on the remote: the branch tip is a commit that carries `marker`
+ * and sits directly on `expectedTip`. That is what a push looks like that was made and then not
+ * recorded, because the process died right after it. Returns that commit's sha, or null, and the
+ * tip it saw.
+ */
+export async function findPushedFix(opts: {
+  address: string;
+  repo: string;
+  branch: string;
+  expectedTip: string;
+  marker: string;
+}): Promise<{ sha: string | null; tip: string | null }> {
+  const dir = workDir(opts.address);
+  // No checkout yet: nothing of ours can have been pushed.
+  if (!existsSync(dir)) return { sha: null, tip: null };
+  const auth = await gitAuthEnv(opts.repo);
+  const tip = await remoteTip(dir, opts.repo, opts.branch);
+  if (!tip || tip === opts.expectedTip) return { sha: null, tip };
+  await git(dir, ["fetch", "-q", "--depth=2", "origin", tip], { env: auth });
+  const message = await git(dir, ["log", "-1", "--format=%B", tip]);
+  const parent = await git(dir, ["rev-parse", `${tip}^`]).catch(() => "");
+  return { sha: parent === opts.expectedTip && message.split("\n").includes(opts.marker) ? tip : null, tip };
+}
+
+/**
  * Applies `patch` on top of `expectedTip` and pushes it as a new commit. Never forces.
  *
  * `marker` is a line unique to this fix attempt; it goes into the commit message. If the branch tip
@@ -99,14 +124,9 @@ export async function commitAndPush(opts: {
 }): Promise<{ sha: string; adopted: boolean }> {
   const dir = workDir(opts.address);
   const auth = await gitAuthEnv(opts.repo);
-  const tip = await remoteTip(dir, opts.repo, opts.branch);
+  const { sha: pushed, tip } = await findPushedFix(opts);
+  if (pushed) return { sha: pushed, adopted: true };
   if (tip !== opts.expectedTip) {
-    if (tip) {
-      await git(dir, ["fetch", "-q", "--depth=2", "origin", tip], { env: auth });
-      const message = await git(dir, ["log", "-1", "--format=%B", tip]);
-      const parent = await git(dir, ["rev-parse", `${tip}^`]).catch(() => "");
-      if (parent === opts.expectedTip && message.split("\n").includes(opts.marker)) return { sha: tip, adopted: true };
-    }
     throw new Error(
       `Branch ${opts.branch} moved (expected ${opts.expectedTip.slice(0, 7)}, found ${tip?.slice(0, 7) ?? "none"}). Not pushing; report instead.`,
     );

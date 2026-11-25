@@ -29,6 +29,9 @@ jobs:
       - run: npm test
       # Numbers in the README are generated: fail if they do not match the data.
       - run: npm run readme:check
+      # The fault kit, against local stand-ins (stub sandbox, GitHub stand-in, scripted model).
+      - run: npm run build:stub
+      - run: npm run faultkit
       # The real build: prepares the Docker sandbox image from agent/sandbox/Dockerfile.
       - run: npm run build
       # The sandbox limits, applied to a real container.

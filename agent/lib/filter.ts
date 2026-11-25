@@ -97,12 +97,15 @@ export function runAddress(repo: string, runId: number, attempt: number): string
  */
 export function supersededRuns(runs: NonNullable<WorkflowRunEvent["workflow_run"]>[]): Set<number> {
   const newestFirst = [...runs].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "") || b.id - a.id);
-  const seen = new Set<string>();
+  // The newest run id per workflow and branch. A listing can hold one run twice (a run that moves
+  // to the next page between two page requests): a run is never replaced by its own duplicate.
+  const newest = new Map<string, number>();
   const old = new Set<number>();
   for (const run of newestFirst) {
     const key = `${run.workflow_id ?? run.name ?? ""}|${run.head_branch ?? ""}`;
-    if (seen.has(key)) old.add(run.id);
-    else seen.add(key);
+    const first = newest.get(key);
+    if (first === undefined) newest.set(key, run.id);
+    else if (first !== run.id) old.add(run.id);
   }
   return old;
 }
