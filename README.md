@@ -114,7 +114,7 @@ One evaluation was run, with the prototype that came before this repository.
 
 What was measured: past CI failures of one repository, replayed without pushing. Source: the prototype's own notes of a dry-run evaluation on 2026-10-31.
 
-This was the prototype on eve 0.80.0, and it ran on `deepseek-v4-pro`, not on `deepseek-v4.1-flash`, the model the live service uses. It says nothing certain about the live model or about the code in this repository. It has not been repeated here.
+This was the prototype on eve 0.80.0, and it ran on `deepseek-v4-pro`, not on `mercury-3`, the model chosen for the live service. It says nothing certain about that model or about the code in this repository. It has not been repeated here.
 <!-- generated:eval:end -->
 
 ## What went wrong before
@@ -145,7 +145,7 @@ Source: the prototype's service journal on its host, read on 2026-11-24.
 
 **What changed.** A dead session now produces a report from the host. A refused credential opens an outage with one alert, and the poll stops marking runs as handled until the model answers again. Runs from the outage window are picked up afterwards. The routing header and the request body are checked by a test that sends real requests to a local server. The `auth-403` scenario in the fault kit replays this failure.
 
-**What is still unproven.** The current code has not yet run against a real model or against GitHub itself. The fault kit results above were measured against local stand-ins, and the live record is empty.
+**What is still unproven.** The current code has not yet run against GitHub itself or in the Docker sandbox on a host. Its only runs on a real model are trial runs: one fault-free run per model on the fault kit's sample failure, a one-line bug, against the local stand-ins (`faultkit/radoub/live.ts`). The fault kit results above were measured against local stand-ins with a scripted model, and the live record is empty.
 
 ## Run it
 
