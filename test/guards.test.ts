@@ -131,3 +131,15 @@ test("forms the first version of the check missed", () => {
   assert.deepEqual(weakenedTests(diff("tests/test_a.py", "-assert x", "deleted file mode 100644\n")), ["tests/test_a.py: test file deleted"]);
   assert.deepEqual(weakenedTests("diff --git c/tests/a.test.ts i/tests/a.test.ts\n-expect(x).toBe(1);\n"), ["a file header in the patch could not be read"], "an unreadable header is a reason to look, not a pass");
 });
+
+test("a patch cannot hide a test change by making git call the file binary", () => {
+  const binary = "diff --git a/tests/test_auth.py b/tests/test_auth.py\nindex 1111111..2222222 100644\nBinary files a/tests/test_auth.py and b/tests/test_auth.py differ\n";
+  assert.deepEqual(weakenedTests(binary), ["tests/test_auth.py: changed as a binary file, its content is not shown"]);
+  const gitBinary = "diff --git a/tests/a.test.ts b/tests/a.test.ts\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 5\n";
+  assert.equal(weakenedTests(gitBinary).length, 1);
+  assert.deepEqual(weakenedTests("diff --git a/assets/logo.png b/assets/logo.png\nBinary files a/assets/logo.png and b/assets/logo.png differ\n"), [], "a binary that is not a test is fine");
+  const fix = diff("src/sum.ts", "-return a - b;\n+return a + b;");
+  assert.deepEqual(holdReasons(fix, "verified-locally", ["src/sum.ts", ".gitattributes"]), [".gitattributes: changes how git treats files"]);
+  assert.deepEqual(holdReasons(fix, "verified-locally", ["sub/.gitmodules"]), ["sub/.gitmodules: changes how git treats files"]);
+  assert.deepEqual(holdReasons(fix, "verified-locally", ["src/sum.ts", "docs/gitattributes.md"]), []);
+});

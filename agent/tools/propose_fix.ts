@@ -43,7 +43,8 @@ export default defineTool({
     // on. The sandbox made the patch; it does not get to describe it.
     const seen = await inspectPatch(address, run.lastPushedSha ?? run.sha, patch);
     checkFixPaths(seen.files);
-    const reasons = holdReasons(seen.diff, verification);
+    // Judged twice: on the host's rendering, and on the raw patch, so neither can hide from the other.
+    const reasons = [...new Set([...holdReasons(seen.diff, verification, seen.files), ...holdReasons(patch, verification, seen.files)])];
     // Once a fix of this run was held, the model's own "verified" is not enough any more.
     if (run.guarded && reasons.length === 0) reasons.push("an earlier fix of this run was held for a person");
     const held = reasons.length > 0 && !run.dryRun;

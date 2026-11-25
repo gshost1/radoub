@@ -71,6 +71,8 @@ export function weakenedTests(patch: string): string[] {
     }
     // A test file renamed away is gone as a test, whatever the new name is.
     if (line.startsWith("deleted file mode") || (line.startsWith("rename from ") && isTestPath(line.slice(12)))) deleted = true;
+    // A test file with no readable lines cannot be judged, so a person judges it.
+    if (/^(Binary files .* differ|GIT binary patch)$/.test(line) && isTestPath(path)) reasons.push(`${path}: changed as a binary file, its content is not shown`);
     if (line.startsWith("+++") || line.startsWith("---")) continue;
     if (line.startsWith("-")) {
       if (ASSERTION.test(line.slice(1))) removed += 1;
@@ -85,9 +87,15 @@ export function weakenedTests(patch: string): string[] {
   return reasons;
 }
 
+/** Files that change how git itself reads the repository. A fix has no business in them unseen. */
+const GIT_CONTROL = /(^|\/)\.git(attributes|modules|ignore)$/;
+
 /** Why this fix must wait for a person: empty when it may go out by itself. */
-export function holdReasons(patch: string, verification: string): string[] {
+export function holdReasons(patch: string, verification: string, files: string[] = []): string[] {
   const reasons = weakenedTests(patch);
+  for (const file of files) {
+    if (GIT_CONTROL.test(file)) reasons.push(`${file}: changes how git treats files`);
+  }
   if (verification !== "verified-locally") {
     reasons.push(
       verification === "unverified-macos"

@@ -67,9 +67,11 @@ export async function inspectPatch(address: string, base: string, patch: string)
   await git(dir, ["checkout", "-q", "-f", "--detach", base]);
   await git(dir, ["clean", "-qfdx"]);
   await git(dir, ["apply", "--index", "--whitespace=nowarn", "-"], { input: patch });
-  const fixed = ["-c", "diff.mnemonicPrefix=false", "-c", "diff.noprefix=false", "-c", "core.quotePath=true", "-c", "color.ui=false"];
+  // Fixed settings, and --text below: the patch itself can add .gitattributes or a NUL byte to
+  // make git call a file binary and print no lines for it. Every file is shown as text.
+  const fixed = ["-c", "diff.mnemonicPrefix=false", "-c", "diff.noprefix=false", "-c", "core.quotePath=true", "-c", "color.ui=false", "-c", "core.attributesFile=/dev/null"];
   const names = await git(dir, [...fixed, "diff", "--cached", "--name-only", "-z", "--no-renames", base]);
-  const diff = await git(dir, [...fixed, "diff", "--cached", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", base]);
+  const diff = await git(dir, [...fixed, "diff", "--cached", "--no-renames", "--text", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", base]);
   await git(dir, ["reset", "-q", "--hard", base]);
   return { files: names.split("\0").filter(Boolean), diff };
 }

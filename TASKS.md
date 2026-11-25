@@ -49,8 +49,8 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [x] README with generated tables
 
 ## I. Security
-- [ ] `/security-review`, findings fixed
-- [ ] Secret, hostname and IP scan of tree and history
+- [x] `/security-review`, findings fixed
+- [x] Secret, hostname and IP scan of tree and history
 
 ## Found
 
@@ -76,3 +76,9 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   longer open the breaker or be the probe forever; a failed follow-up turn no longer replaces the
   report; one report writer per run; poll timeouts, truncated pages and an in-flight cap; https for
   the model URL; the sandbox network is required unless opted out; firewall rules re-applied at boot.
+- Security review: one finding (medium), fixed. A patch could add `.gitattributes` or a NUL byte so
+  git showed a test file as binary, hiding a weakened test from the check and from the person
+  approving. The host now diffs every file as text, a binary change to a test is held, and a change
+  to `.gitattributes` or `.gitmodules` is held.
+- Scan of tree and history: no secrets, hostnames or IPs. Early commits of this file contain the
+  owner's first name; the tree does not any more.
