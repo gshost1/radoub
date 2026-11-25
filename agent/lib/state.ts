@@ -58,6 +58,19 @@ export interface RunRecord {
   reportedAfterRedCi?: boolean;
   /** The latest outcome written to the ledger. */
   outcome?: Outcome;
+  /** The fix the model proposed: captured on the host by propose_fix, pushed by push_fix. */
+  proposal?: {
+    message: string;
+    verification: string;
+    files: string[];
+    /** Why a person must approve the push; empty when it may go out by itself. */
+    reasons: string[];
+    patchPath: string;
+    patchSha256: string;
+    at: string;
+  };
+  /** The open approval request for the proposed fix, while the turn waits on a person. */
+  approval?: { interactionId: string; at: string; reported?: boolean };
   /** A host-side failure whose error report still has to be written. */
   pendingError?: Failure;
   /** The failure behind an agent-error outcome. */

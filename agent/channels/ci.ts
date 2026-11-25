@@ -2,6 +2,7 @@
 //   GET  /ci/status   heartbeat: last model answer, last dispatch, outage state, kill switch
 //   POST /ci/poll     run one poll tick now
 //   POST /ci/dry-run  start an evaluation run on a past failure (pushes nothing, writes no issue)
+//   POST /ci/approve  approve or deny a fix that is held for a person
 // eve listens on loopback only. The POST routes also need the token in <state dir>/operator-token
 // (mode 0600) and are rate limited. A dry run gets the same scope checks as a live run, because
 // the run is read back from GitHub, not taken from the request.
@@ -15,10 +16,11 @@ import { botLogin, isRepoName, owner, stateDir } from "../lib/config.ts";
 import type { WorkflowRunEvent } from "../lib/filter.ts";
 import { gh } from "../lib/github.ts";
 import { dryRunIntake, rememberSession } from "../lib/intake.ts";
-import { killSwitchOn, onCompleted, onFailed, toFailure } from "../lib/lifecycle.ts";
+import { flush, killSwitchOn, onCompleted, onFailed, toFailure } from "../lib/lifecycle.ts";
 import { lastSeen } from "../lib/observe.ts";
 import { runPoll } from "../lib/poll.ts";
 import { findRunBySession, loadState, updateState } from "../lib/state.ts";
+import { OPERATOR_AUTH } from "../tools/push_fix.ts";
 
 const POSTS_PER_HOUR = 60;
 const postTimes: number[] = [];
@@ -74,6 +76,7 @@ function status(): Record<string, unknown> {
       inFlight: runs.filter((r) => !r.outcome && !r.reported && !r.pendingError).length,
       waitingForModel: runs.filter((r) => r.requeue).length,
       reportsOwed: runs.filter((r) => r.pendingError).length,
+      heldForApproval: runs.filter((r) => r.approval).map((r) => ({ run: r.address, since: r.approval!.at, reasons: r.proposal?.reasons ?? [] })),
     },
   };
 }
@@ -134,6 +137,31 @@ export default defineChannel<undefined, void, { address: string }>({
       );
       return Response.json({ address: result.address }, { status: 202 });
     }),
+    POST("/ci/approve", async (request, { from }) => {
+      const refused = refuse(request);
+      if (refused) return refused;
+      let input: { run?: unknown; decision?: unknown; note?: unknown };
+      try {
+        input = (await request.json()) as typeof input;
+      } catch {
+        return new Response("bad json", { status: 400 });
+      }
+      const { run: address, decision, note } = input;
+      if (typeof address !== "string" || (decision !== "approve" && decision !== "deny") || (note !== undefined && typeof note !== "string")) {
+        return new Response("need run, decision (approve or deny), optional note", { status: 400 });
+      }
+      const run = loadState().runs[address];
+      if (!run?.approval) return new Response("no fix is held for that run", { status: 404 });
+      const answer = { interactionId: run.approval.interactionId, optionId: decision, ...(note ? { text: note.slice(0, 500) } : {}) };
+      try {
+        await from(address).respond([answer], { auth: OPERATOR_AUTH });
+      } catch (error) {
+        console.error("approval answer failed", address, error);
+        return new Response("the session did not accept the answer", { status: 409 });
+      }
+      console.error("operator decision", address, decision);
+      return Response.json({ run: address, decision }, { status: 202 });
+    }),
   ],
   async receive({ message, target, auth }, { from }) {
     return from(target.address).send(message, { auth: auth ?? SERVICE_AUTH });
@@ -191,6 +219,29 @@ export default defineChannel<undefined, void, { address: string }>({
         const result = await onFailed(ctx.session.id, failure, false);
         if (result.opened) console.error("OUTAGE OPENED", failure.code, failure.status ?? "");
         else if (result.resumeQueued) console.error("will restart the turn", result.address);
+      });
+    },
+    // A push waits for a person: remember which request to answer, and say so in the run's report.
+    async "interaction.opened"(event, ctx) {
+      await quietly("interaction.opened handler", async () => {
+        if (event.data.request.kind !== "approval") return;
+        const held = await updateState((s) => {
+          const run = findRunBySession(s, ctx.session.id);
+          if (!run) return false;
+          run.approval = { interactionId: event.data.interactionId, at: new Date().toISOString() };
+          return true;
+        });
+        if (held) await flush();
+      });
+    },
+    async "interaction.settled"(event, ctx) {
+      await quietly("interaction.settled handler", async () => {
+        await updateState((s) => {
+          const run = findRunBySession(s, ctx.session.id);
+          if (run?.approval?.interactionId !== event.data.interactionId) return;
+          console.error("approval settled", run.address, event.data.outcome);
+          delete run.approval;
+        });
       });
     },
     async "session.ended"(event, ctx) {

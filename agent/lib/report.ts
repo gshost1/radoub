@@ -157,3 +157,48 @@ export function outageReport(
     labels: ["outage"],
   };
 }
+
+/** The report the host writes while a proposed fix waits for a person. */
+export function heldReport(
+  run: RunRecord,
+  proposal: { message: string; verification: string; files: string[]; reasons: string[] },
+  patch: string,
+): { title: string; body: string; labels: string[] } {
+  const web = github().webUrl;
+  const max = 30_000;
+  // The patch is repository text: fenced with a fence it cannot contain.
+  const shown = (patch.length > max ? `${patch.slice(0, max)}\n… patch cut at ${max} characters` : patch).replace(/~~~~/g, "~~~ ~");
+  const body = [
+    `**Run:** ${web}/${run.repo}/actions/runs/${run.runId} (attempt ${run.attempt})`,
+    `**Commit:** \`${run.sha.slice(0, 12)}\` on \`${run.branch}\``,
+    "",
+    "## Held for approval",
+    "The agent has a fix but did not push it. This report was written by the host, not by the model.",
+    "",
+    "Why it waits:",
+    ...proposal.reasons.map((reason) => `- ${defang(reason)}`),
+    "",
+    "To decide, on the agent host:",
+    "",
+    "```",
+    `deploy/approve.sh '${run.address}' approve`,
+    `deploy/approve.sh '${run.address}' deny`,
+    "```",
+    "",
+    "## Proposed commit",
+    defang(proposal.message.trim()),
+    "",
+    `Files: ${proposal.files.map((f) => `\`${f.replace(/\`/g, "'")}\``).join(", ")}`,
+    "",
+    "<details><summary>Patch</summary>",
+    "",
+    "~~~~diff",
+    defang(shown),
+    "~~~~",
+    "",
+    "</details>",
+    "",
+    `<!-- radoub run=${run.address} -->`,
+  ].join("\n");
+  return { title: reportTitle(run, "fix held for approval"), body, labels: ["ci-failure", "needs-approval"] };
+}

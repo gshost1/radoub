@@ -1,0 +1,24 @@
+[Unit]
+Description=radoub CI investigator (built with eve)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+User=@USER@
+Group=@USER@
+WorkingDirectory=@APP_DIR@
+EnvironmentFile=@CONFIG_DIR@/radoub.env
+Environment=PATH=/opt/node/bin:/usr/local/bin:/usr/bin:/bin
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=@PORT@ RADOUB_STATE_DIR=@STATE_DIR@
+ExecStart=/opt/node/bin/node @APP_DIR@/node_modules/eve/bin/eve.js start --host 127.0.0.1 --port @PORT@
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=@STATE_DIR@ @APP_DIR@/.eve /tmp
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

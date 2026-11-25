@@ -114,6 +114,11 @@ export interface PollConfig {
   runDeadlineMs: number;
 }
 
+/** The most fix commits the agent pushes to one branch in 24 hours, across all runs on it. */
+export function maxFixesPerBranchPerDay(env: Env = process.env): number {
+  return int(env, "RADOUB_MAX_FIXES_PER_BRANCH_PER_DAY", 3, 1, 50);
+}
+
 /** Probe backoff during an outage: first wait, and the cap it doubles up to. */
 export function probeTiming(env: Env = process.env): { baseMs: number; maxMs: number } {
   const baseMs = int(env, "RADOUB_PROBE_BASE_SECONDS", 1800, 1, 86_400) * 1000;

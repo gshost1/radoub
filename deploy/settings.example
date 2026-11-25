@@ -38,6 +38,14 @@ RADOUB_MODEL=
 #RADOUB_MODEL_CONTEXT_TOKENS=256000
 #RADOUB_MODEL_TIMEOUT_SECONDS=300
 
+# Example, OpenCode Go (flat plan, OpenAI-compatible; https://opencode.ai/v2/docs/console/go/):
+#   RADOUB_MODEL=deepseek-v4.1-flash
+#   RADOUB_MODEL_BASE_URL=https://opencode.ai/inference/go/openai/v1
+#   RADOUB_MODEL_PROVIDER=opencode-go
+#   RADOUB_MODEL_SESSION_HEADER=x-opencode-session
+#   RADOUB_MODEL_SESSION_PREFIX=ses_
+# Leave RADOUB_MODEL_REASONING unset there: that model rejects a request that turns thinking off.
+
 # --- Poll --------------------------------------------------------------------
 #RADOUB_LOOKBACK_MINUTES=120
 #RADOUB_MAX_LOOKBACK_HOURS=72
@@ -48,7 +56,18 @@ RADOUB_MODEL=
 # A dispatched run with no report after this long gets a host-written error report.
 #RADOUB_RUN_DEADLINE_MINUTES=180
 
+# --- Guardrails --------------------------------------------------------------
+# The most fix commits pushed to one branch in 24 hours, across all runs on it.
+#RADOUB_MAX_FIXES_PER_BRANCH_PER_DAY=3
+
 # --- Sandbox -----------------------------------------------------------------
 # docker (default) or local-stub. local-stub isolates nothing and is refused unless
 # RADOUB_TEST_MODE=1. Never set RADOUB_TEST_MODE in production: it also allows non-https GitHub URLs.
 #RADOUB_SANDBOX=docker
+# Limits applied to each sandbox container.
+#RADOUB_SANDBOX_CPUS=2
+#RADOUB_SANDBOX_MEMORY_MB=4096
+#RADOUB_SANDBOX_PIDS=1024
+# A Docker network the container is moved to, replacing the default bridge. deploy/provision.sh
+# creates one that cannot reach the host or private address ranges.
+#RADOUB_SANDBOX_NETWORK=radoub-sandbox

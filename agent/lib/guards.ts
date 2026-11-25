@@ -17,3 +17,77 @@ export function checkFixPaths(files: string[]): void {
     throw new Error(`Fixes may not change files under .github/ (${blocked.slice(0, 5).join(", ")}). Describe the change in the report instead.`);
   }
 }
+
+// --- Fixes that must not go out without a person looking: a diff that weakens a test ---
+
+const TEST_PATH =
+  /(^|\/)(tests?|__tests__|specs?|e2e|UITests?)\/|(^|\/)(tests?|conftest)\.[A-Za-z]+$|(^|\/)test[_-][^/]*$|[._-](test|spec)\.[A-Za-z]+$|_test\.(go|py|rb|rs|exs?)$|Tests?\.(swift|java|kt|cs)$/;
+
+// A line that can make the test fail: an assertion call, or the plain ways a script fails.
+const ASSERTION =
+  /\b(assert\w*|expect|XCTAssert\w*|XCTFail|XCTUnwrap|should\w*|require\.\w+|t\.(Error|Fatal)\w*|verify)\s*[.(]|#expect\s*\(|#require\s*\(|\bexit\s+[1-9]|\bset\s+-[a-z]*e[a-z]*\b|\b(raise|throw|panic!?|fail)\b/;
+
+const SKIP =
+  /\b(it|test|describe|context)\.(skip|todo|fixme)\b|\b(xit|xdescribe|xtest|xcontext)\s*\(|@(unittest\.)?skip\w*|pytest\.mark\.(skip|skipif|xfail)|pytest\.skip\s*\(|\bXCTSkip\w*\s*\(|\bt\.Skip\w*\s*\(|@Ignore\b|@Disabled\b|#\[ignore\]|\.disabled\s*\(|\|\|\s*true\s*$/;
+
+export function isTestPath(path: string): boolean {
+  return TEST_PATH.test(path);
+}
+
+/**
+ * Reads a unified diff (as `git diff` prints it) and says, per test file, how it weakens the test:
+ * assertions removed without replacement, a skip marker added, or the file deleted. A heuristic on
+ * purpose: it decides only whether a person must look before the push, never whether to push.
+ */
+export function weakenedTests(patch: string): string[] {
+  const reasons: string[] = [];
+  let path = "";
+  let removed = 0;
+  let added = 0;
+  let skips = 0;
+  let deleted = false;
+  const flush = () => {
+    if (path && isTestPath(path)) {
+      if (deleted) reasons.push(`${path}: test file deleted`);
+      else {
+        if (removed > added) reasons.push(`${path}: ${removed} checking line${removed === 1 ? "" : "s"} removed, ${added} added`);
+        if (skips > 0) reasons.push(`${path}: adds a skip or always-pass marker`);
+      }
+    }
+    path = "";
+    removed = added = skips = 0;
+    deleted = false;
+  };
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      flush();
+      const match = / b\/(.+)$/.exec(line);
+      path = match?.[1] ?? "";
+      continue;
+    }
+    if (line.startsWith("deleted file mode")) deleted = true;
+    if (line.startsWith("+++") || line.startsWith("---")) continue;
+    if (line.startsWith("-")) {
+      if (ASSERTION.test(line.slice(1))) removed += 1;
+    } else if (line.startsWith("+")) {
+      const text = line.slice(1);
+      if (ASSERTION.test(text)) added += 1;
+      if (SKIP.test(text)) skips += 1;
+    }
+  }
+  flush();
+  return reasons;
+}
+
+/** Why this fix must wait for a person: empty when it may go out by itself. */
+export function holdReasons(patch: string, verification: string): string[] {
+  const reasons = weakenedTests(patch);
+  if (verification !== "verified-locally") {
+    reasons.push(
+      verification === "unverified-macos"
+        ? "unverified: the failing job needs macOS, so the fix was not rerun"
+        : "unverified: the failing test was not rerun against this fix",
+    );
+  }
+  return reasons;
+}

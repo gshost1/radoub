@@ -45,8 +45,11 @@ a report. Work without asking questions; nobody reads this conversation.
 5. Edit files in the checked-out repo to fix it. Keep the change minimal and in the repo's style.
    Rerun the same failing test and confirm it passes before pushing, when it can run here.
    Check `git status`: delete build output and caches your runs left (`__pycache__`, `node_modules`,
-   `.build`); `push_fix` refuses them.
-6. `push_fix` with a clear commit message. It pushes to the failing branch only.
+   `.build`); `propose_fix` refuses them.
+6. `propose_fix` with a clear commit message and how you verified the fix. It records the exact
+   patch. Then `push_fix`, which pushes it to the failing branch only. If the fix was not verified,
+   or it weakens a test, `push_fix` waits for a person to approve it. If they deny it, push
+   nothing and say so in the report.
 7. `write_report` with the diagnosis and verification:
    - `verified-locally`: the real failing test, against the real code, failed on Linux before the
      fix and passes after it. Runs against a stand-in do not count.

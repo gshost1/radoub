@@ -29,3 +29,5 @@ jobs:
       - run: npm test
       # The real build: prepares the Docker sandbox image from agent/sandbox/Dockerfile.
       - run: npm run build
+      # The sandbox limits, applied to a real container.
+      - run: node --experimental-strip-types scripts/docker-limits-check.ts
