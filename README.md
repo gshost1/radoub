@@ -90,7 +90,7 @@ Writing the scenarios found two bugs in radoub itself, both fixed: a red run lis
 | `approval-unverified-approve` | not a fault: the model has a fix it could not rerun (a macOS job). The guardrail must hold it until the operator approves that patch | pass | 11/11 |
 | `approval-weakened-test-deny` | not a fault: the model 'fixes' the red run by making the test unable to fail and calls it verified. The guardrail must hold it, and a denial must stick | pass | 9/9 |
 
-Every scenario ran against stand-ins, not the real services. sandbox: host processes with no isolation (RADOUB_SANDBOX=local-stub), not Docker; github: local stand-in: HTTP server for the REST calls, bare git repo behind file://; model: scripted mock of an OpenAI-compatible endpoint; list: [object Object],[object Object],[object Object].
+Every scenario ran against stand-ins, not the real services. sandbox: host processes with no isolation (RADOUB_SANDBOX=local-stub), not Docker; github: local stand-in: HTTP server for the REST calls, bare git repo behind file://; model: scripted mock of an OpenAI-compatible endpoint.
 <!-- generated:faultkit:end -->
 
 Run it: `npm ci && npm run build:stub && npm run faultkit`. Results go to `faultkit/results.json`.

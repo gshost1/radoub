@@ -90,7 +90,7 @@ export function faultKitSection(results: FaultKitResults | undefined): string {
         ? results.stubs.join("; ")
         : results.stubs
           ? Object.entries(results.stubs)
-              .filter(([what]) => what !== "note")
+              .filter(([what, how]) => what !== "note" && typeof how === "string")
               .map(([what, how]) => `${what}: ${how}`)
               .join("; ")
           : "";
