@@ -1,4 +1,5 @@
-// Daily: stops session sandboxes idle for a day and removes stopped ones older than three days.
+// Daily: stops session sandboxes created more than a day ago and removes stopped ones older than
+// three days.
 // Each run leaves a container (up to ~1 GB with dependencies); a run's follow-ups finish within
 // hours, so older containers only hold disk.
 import { execFile } from "node:child_process";

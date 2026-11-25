@@ -4,7 +4,7 @@ import { z } from "zod";
 import { github, reportRepo } from "../lib/config.ts";
 import { gh } from "../lib/github.ts";
 import { ciSection } from "../lib/report.ts";
-import { getRun } from "../lib/state.ts";
+import { getRunFor } from "../lib/state.ts";
 
 export default defineTool({
   description:
@@ -15,9 +15,9 @@ export default defineTool({
     conclusion: z.enum(["success", "failure"]),
     ciRunUrl: z.string().url(),
   }),
-  async execute({ run: address, commit, conclusion, ciRunUrl }) {
+  async execute({ run: address, commit, conclusion, ciRunUrl }, ctx) {
     const REPORT_REPO = reportRepo();
-    const run = getRun(address);
+    const run = getRunFor(address, ctx.session.id);
     if (!run.issueNumber) throw new Error("No report issue yet; call write_report first.");
     if (!run.fixShas.includes(commit)) throw new Error("That commit is not a fix pushed for this run.");
     const path = `/repos/${REPORT_REPO}/issues/${run.issueNumber}`;

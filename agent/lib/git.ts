@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 
 import { botIdentity, github, stateDir } from "./config.ts";
 import { gitAuthEnv } from "./github.ts";
+import { checkFixPaths } from "./guards.ts";
 
 const exec = promisify(execFile);
 
@@ -82,6 +83,10 @@ export async function commitAndPush(opts: {
   await git(dir, ["checkout", "-q", "-f", "-B", opts.branch, opts.expectedTip]);
   await git(dir, ["clean", "-qfdx"]);
   await git(dir, ["apply", "--index", "--whitespace=nowarn", "-"], { input: opts.patch });
+  // The authoritative path check: on the host, from the index the commit is made of. NUL-separated
+  // and without rename detection, so a quoted or renamed path cannot slip past it.
+  const staged = await git(dir, ["diff", "--cached", "--name-only", "-z", "--no-renames", opts.expectedTip]);
+  checkFixPaths(staged.split("\0").filter(Boolean));
   const bot = botIdentity();
   const identity = ["-c", `user.name=${bot.name}`, "-c", `user.email=${bot.email}`];
   await git(dir, [...identity, "commit", "-q", "-F", "-"], { input: opts.message });

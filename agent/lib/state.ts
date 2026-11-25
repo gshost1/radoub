@@ -87,6 +87,16 @@ export function updateState<T>(fn: (state: State) => T): Promise<T> {
   return next;
 }
 
+/**
+ * The run a tool call may act on: the one this session was started for. The address comes from the
+ * model, so text injected into a log must not be able to point a tool at another run.
+ */
+export function getRunFor(address: string, sessionId: string): RunRecord {
+  const run = getRun(address);
+  if (run.sessionId !== sessionId) throw new Error(`Run ${address} does not belong to this session. Use the run id given in the task message.`);
+  return run;
+}
+
 export function getRun(address: string): RunRecord {
   const run = loadState().runs[address];
   if (!run) throw new Error(`Unknown run ${address}. Use the run id given in the task message.`);

@@ -3,13 +3,13 @@
 // <state dir>/dry-run-token (mode 0600), are rate limited, and get the same scope
 // checks as live ones because the run is read back from GitHub, not taken from the request.
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { defineChannel, GET, POST } from "eve/channels";
 
 import type { WorkflowRunEvent } from "../lib/filter.ts";
-import { botLogin, owner, stateDir } from "../lib/config.ts";
+import { botLogin, isRepoName, owner, stateDir } from "../lib/config.ts";
 import { gh } from "../lib/github.ts";
 import { dryRunIntake, markModelFailure, markTurnCompleted, rememberSession } from "../lib/intake.ts";
 
@@ -17,6 +17,7 @@ const DRY_RUNS_PER_HOUR = 20;
 const dryRunTimes: number[] = [];
 
 function dryRunToken(): string {
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
   const path = join(stateDir(), "dry-run-token");
   if (!existsSync(path)) writeFileSync(path, randomBytes(32).toString("hex"), { mode: 0o600, flag: "wx" });
   return readFileSync(path, "utf8").trim();
@@ -54,7 +55,7 @@ export default defineChannel<undefined, void, { address: string }>({
       const { repo, runId } = input;
       if (
         typeof repo !== "string" ||
-        !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo) ||
+        !isRepoName(repo) ||
         !repo.startsWith(`${owner()}/`) ||
         !Number.isSafeInteger(runId)
       ) {
@@ -88,6 +89,12 @@ export default defineChannel<undefined, void, { address: string }>({
     return delivery;
   },
   events: {
+    // Binds the session to its run before the first model call, so tools can check that a run id
+    // the model passes is the session's own. The channel address is the run address.
+    async "turn.started"(_event, ctx) {
+      const address = ctx.channel.continuation?.token;
+      if (address) await rememberSession(address, ctx.session.id);
+    },
     // A trail of every tool call in the journal, to audit what a session ran.
     "call.requested"(event, ctx) {
       console.log("call", ctx.session.id, JSON.stringify(event.data).slice(0, 800));

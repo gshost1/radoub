@@ -43,5 +43,6 @@ RADOUB_MODEL=
 #RADOUB_MAX_LOOKBACK_HOURS=72
 
 # --- Sandbox -----------------------------------------------------------------
-# docker (default) or local-stub. local-stub isolates nothing: tests and the fault kit only.
+# docker (default) or local-stub. local-stub isolates nothing and is refused unless
+# RADOUB_TEST_MODE=1. Never set RADOUB_TEST_MODE in production: it also allows non-https GitHub URLs.
 #RADOUB_SANDBOX=docker

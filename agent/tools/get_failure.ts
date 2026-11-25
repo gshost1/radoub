@@ -4,7 +4,7 @@ import { z } from "zod";
 import { github } from "../lib/config.ts";
 import { gh, jobLog } from "../lib/github.ts";
 import { ensureHistory } from "../lib/history.ts";
-import { getRun } from "../lib/state.ts";
+import { getRunFor } from "../lib/state.ts";
 import { tailLog, runnerKind } from "../lib/logs.ts";
 
 interface Job {
@@ -23,8 +23,8 @@ export default defineTool({
     run: z.string().describe("The run id from the task message, e.g. owner/repo#123.1"),
     lines: z.number().int().min(50).max(800).default(200).describe("Log lines to keep from the end of each failed job"),
   }),
-  async execute({ run: address, lines }) {
-    const run = getRun(address);
+  async execute({ run: address, lines }, ctx) {
+    const run = getRunFor(address, ctx.session.id);
     const ci = run.ciRun ?? { runId: run.runId, attempt: run.attempt };
     const { jobs } = await gh<{ jobs: Job[] }>(
       run.repo,

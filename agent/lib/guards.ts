@@ -12,8 +12,8 @@ export function checkFixPaths(files: string[]): void {
       `The fix includes build output (${artifacts.slice(0, 5).join(", ")}). Delete it from the checked-out repo (git status shows it) and call push_fix again.`,
     );
   }
-  const blocked = files.filter((f) => f.startsWith(".github/workflows/") || f.startsWith(".github/actions/"));
+  const blocked = files.filter((f) => f === ".github" || f.startsWith(".github/"));
   if (blocked.length) {
-    throw new Error(`Fixes may not change workflow files (${blocked.join(", ")}). Describe the change in the report instead.`);
+    throw new Error(`Fixes may not change files under .github/ (${blocked.slice(0, 5).join(", ")}). Describe the change in the report instead.`);
   }
 }

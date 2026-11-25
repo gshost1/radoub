@@ -5,13 +5,13 @@ import { github } from "../lib/config.ts";
 import { MAX_FIX_ATTEMPTS } from "../lib/filter.ts";
 import { commitAndPush } from "../lib/git.ts";
 import { checkFixPaths } from "../lib/guards.ts";
-import { getRun, saveDryRunFile, updateState } from "../lib/state.ts";
+import { getRunFor, saveDryRunFile, updateState } from "../lib/state.ts";
 
 const MAX_PATCH_BYTES = 2 * 1024 * 1024;
 
 export default defineTool({
   description:
-    "Commit the current changes in the checked-out repo as one fix commit and push it to the failing branch. Fast-forward only; refuses the default branch, workflow files, and more than two fix attempts per run.",
+    "Commit the current changes in the checked-out repo as one fix commit and push it to the failing branch. Fast-forward only; refuses the default branch, files under .github/, and more than two fix attempts per run.",
   inputSchema: z.object({
     run: z.string().describe("The run id from the task message"),
     message: z
@@ -21,16 +21,16 @@ export default defineTool({
       .describe("Commit message: a short subject line, a blank line, then what was wrong and what changed"),
   }),
   async execute({ run: address, message }, ctx) {
-    const run = getRun(address);
+    const run = getRunFor(address, ctx.session.id);
     if (run.reportOnly && !run.dryRun) throw new Error(`${run.branch} is the default branch; diagnose and report only.`);
     if (run.fixShas.length >= MAX_FIX_ATTEMPTS) {
       throw new Error(`Already pushed ${run.fixShas.length} fixes for this run; report instead.`);
     }
 
     const sandbox = await ctx.getSandbox();
-    const names = await sandbox.run({ command: "cd repo && git add -A && git diff --cached --name-only HEAD" });
+    const names = await sandbox.run({ command: "cd repo && git add -A && git diff --cached --name-only -z --no-renames HEAD" });
     if (names.exitCode !== 0) throw new Error(names.stderr.slice(-2000));
-    const files = names.stdout.split("\n").filter(Boolean);
+    const files = names.stdout.split("\0").filter(Boolean);
     checkFixPaths(files);
 
     const diff = await sandbox.run({ command: "cd repo && git diff --cached --binary HEAD" });

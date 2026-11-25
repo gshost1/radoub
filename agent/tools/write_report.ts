@@ -4,7 +4,7 @@ import { z } from "zod";
 import { github, reportRepo } from "../lib/config.ts";
 import { gh } from "../lib/github.ts";
 import { reportBody, reportTitle, VERIFICATION, type Verification } from "../lib/report.ts";
-import { getRun, saveDryRunFile, updateState } from "../lib/state.ts";
+import { getRunFor, saveDryRunFile, updateState } from "../lib/state.ts";
 
 export default defineTool({
   description:
@@ -16,9 +16,9 @@ export default defineTool({
     verification: z.enum(Object.keys(VERIFICATION) as [Verification, ...Verification[]]),
     verificationNotes: z.string().max(5000).optional().describe("Commands run and their outcome"),
   }),
-  async execute({ run: address, summary, diagnosis, verification, verificationNotes }) {
+  async execute({ run: address, summary, diagnosis, verification, verificationNotes }, ctx) {
     const REPORT_REPO = reportRepo();
-    const run = getRun(address);
+    const run = getRunFor(address, ctx.session.id);
     const title = reportTitle(run, summary);
     const body = reportBody(run, { diagnosis, verification, verificationNotes });
     const labels = ["ci-failure", verification];

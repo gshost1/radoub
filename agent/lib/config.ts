@@ -20,12 +20,28 @@ function int(env: Env, name: string, fallback: number, min: number, max: number)
   return value;
 }
 
-function baseUrl(env: Env, name: string, fallback: string): string {
-  return (env[name]?.trim() || fallback).replace(/\/+$/, "");
+/** Test mode allows what must never be on in production: local GitHub stand-ins and the stub sandbox. */
+export function testMode(env: Env = process.env): boolean {
+  return env.RADOUB_TEST_MODE === "1";
+}
+
+const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/;
+
+function baseUrl(env: Env, name: string, fallback: string, allowFile: boolean): string {
+  const value = (env[name]?.trim() || fallback).replace(/\/+$/, "");
+  if (value.startsWith("https://")) return value;
+  // Credentials travel to these hosts, so anything but https is for tests only.
+  if (testMode(env) && (LOOPBACK.test(value) || (allowFile && value.startsWith("file:///")))) return value;
+  throw new Error(`${name} must be an https URL.`);
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
-const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
+const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
+
+/** True for `owner/name` with a real repository name. */
+export function isRepoName(value: string): boolean {
+  return REPO.test(value);
+}
 
 /** The GitHub account whose repositories the agent may act on. */
 export function owner(env: Env = process.env): string {
@@ -56,8 +72,8 @@ export interface GitHubConfig {
 
 export function github(env: Env = process.env): GitHubConfig {
   return {
-    apiUrl: baseUrl(env, "RADOUB_GITHUB_API_URL", "https://api.github.com"),
-    webUrl: baseUrl(env, "RADOUB_GITHUB_URL", "https://github.com"),
+    apiUrl: baseUrl(env, "RADOUB_GITHUB_API_URL", "https://api.github.com", false),
+    webUrl: baseUrl(env, "RADOUB_GITHUB_URL", "https://github.com", true),
   };
 }
 
@@ -82,7 +98,9 @@ export function botLogin(env: Env = process.env): string {
 
 export function botIdentity(env: Env = process.env): { name: string; email: string } {
   const name = botLogin(env);
-  return { name, email: env.RADOUB_BOT_EMAIL?.trim() || `${name}@users.noreply.github.com` };
+  const email = env.RADOUB_BOT_EMAIL?.trim() || `${name}@users.noreply.github.com`;
+  if (!/^[A-Za-z0-9._+\[\]-]+@[A-Za-z0-9.-]+$/.test(email)) throw new Error("RADOUB_BOT_EMAIL must be a plain email address.");
+  return { name, email };
 }
 
 export const USER_AGENT = "radoub";

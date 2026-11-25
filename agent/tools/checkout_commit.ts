@@ -4,14 +4,14 @@ import { z } from "zod";
 import { botIdentity } from "../lib/config.ts";
 import { fetchCommit } from "../lib/git.ts";
 import { ensureHistory } from "../lib/history.ts";
-import { getRun } from "../lib/state.ts";
+import { getRunFor } from "../lib/state.ts";
 
 export default defineTool({
   description:
     "Check out the failing commit into the sandbox, in the `repo` directory of the workspace (with git history, no credentials). Returns its absolute path. Run this before reading code or rerunning tests.",
   inputSchema: z.object({ run: z.string().describe("The run id from the task message") }),
   async execute({ run: address }, ctx) {
-    const run = getRun(address);
+    const run = getRunFor(address, ctx.session.id);
     const { lastGreen } = await ensureHistory(address).catch(() => ({ lastGreen: null }));
     const tarball = await fetchCommit(address, run.repo, run.sha, run.branch, lastGreen ? [lastGreen.sha] : []);
     const bot = botIdentity();
