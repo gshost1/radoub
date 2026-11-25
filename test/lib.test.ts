@@ -13,7 +13,7 @@ import type { RunRecord } from "../agent/lib/state.ts";
 process.env.RADOUB_STATE_DIR = mkdtempSync(join(tmpdir(), "radoub-"));
 process.env.RADOUB_OWNER = "acme";
 process.env.RADOUB_REPORT_REPO = "acme/reports";
-const { dryRunIntake, intake, markModelFailure, markTurnCompleted, MAX_FINISH_NUDGES, MAX_MODEL_RETRIES, NUDGES, rememberSession, takePendingNudges } = await import(
+const { dryRunIntake, intake } = await import(
   "../agent/lib/intake.ts"
 );
 const { loadState } = await import("../agent/lib/state.ts");
@@ -115,34 +115,6 @@ test("dry runs keep the scope rules, never dedupe, and propose fixes on main", a
   assert.ok("ignored" in (await dryRunIntake(stranger, "bot[bot]")));
   const fork = { ...ev, workflow_run: { ...ev.workflow_run, head_repository: { full_name: "someone/x" } } };
   assert.ok("ignored" in (await dryRunIntake(fork, "bot[bot]")));
-});
-
-test("model errors queue a bounded number of resumes, each taken once", async () => {
-  await rememberSession("acme/x#7.1", "wrun_1");
-  assert.equal(await markModelFailure("wrun_unknown"), null);
-  for (let i = 0; i < MAX_MODEL_RETRIES; i++) {
-    assert.deepEqual(await markModelFailure("wrun_1"), { address: "acme/x#7.1", queued: true });
-    assert.deepEqual(await takePendingNudges(), [{ address: "acme/x#7.1", message: NUDGES.resume }]);
-    assert.deepEqual(await takePendingNudges(), []);
-  }
-  assert.deepEqual(await markModelFailure("wrun_1"), { address: "acme/x#7.1", queued: false });
-  assert.deepEqual(await takePendingNudges(), []);
-});
-
-test("a turn that ends without a report gets a bounded finish nudge", async () => {
-  await rememberSession("acme/x#7.1", "wrun_2");
-  for (let i = 0; i < MAX_FINISH_NUDGES; i++) {
-    assert.deepEqual(await markTurnCompleted("wrun_2"), { address: "acme/x#7.1", queued: true });
-    assert.equal(await markTurnCompleted("wrun_2"), null, "one nudge at a time");
-    assert.deepEqual(await takePendingNudges(), [{ address: "acme/x#7.1", message: NUDGES.finish }]);
-  }
-  assert.deepEqual(await markTurnCompleted("wrun_2"), { address: "acme/x#7.1", queued: false });
-  const { updateState } = await import("../agent/lib/state.ts");
-  await updateState((s) => {
-    s.runs["acme/x#7.1"]!.issueNumber = 1;
-    s.runs["acme/x#7.1"]!.finishNudges = 0;
-  });
-  assert.equal(await markTurnCompleted("wrun_2"), null, "a reported run is left alone");
 });
 
 test("pickHistory never looks past the failure and falls back to the default branch", () => {

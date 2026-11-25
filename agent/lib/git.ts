@@ -62,7 +62,13 @@ export async function remoteTip(dir: string, repo: string, branch: string): Prom
   return out ? out.split(/\s+/)[0]! : null;
 }
 
-/** Applies `patch` on top of `expectedTip` and pushes it as a new commit. Never forces. */
+/**
+ * Applies `patch` on top of `expectedTip` and pushes it as a new commit. Never forces.
+ *
+ * `marker` is a line unique to this fix attempt; it goes into the commit message. If the branch tip
+ * is already a commit with that marker on top of `expectedTip`, an earlier call pushed this fix and
+ * died before recording it: that commit is returned instead of pushing a second one.
+ */
 export async function commitAndPush(opts: {
   address: string;
   repo: string;
@@ -70,11 +76,18 @@ export async function commitAndPush(opts: {
   expectedTip: string;
   patch: string;
   message: string;
-}): Promise<string> {
+  marker: string;
+}): Promise<{ sha: string; adopted: boolean }> {
   const dir = workDir(opts.address);
   const auth = await gitAuthEnv(opts.repo);
   const tip = await remoteTip(dir, opts.repo, opts.branch);
   if (tip !== opts.expectedTip) {
+    if (tip) {
+      await git(dir, ["fetch", "-q", "--depth=2", "origin", tip], { env: auth });
+      const message = await git(dir, ["log", "-1", "--format=%B", tip]);
+      const parent = await git(dir, ["rev-parse", `${tip}^`]).catch(() => "");
+      if (parent === opts.expectedTip && message.split("\n").includes(opts.marker)) return { sha: tip, adopted: true };
+    }
     throw new Error(
       `Branch ${opts.branch} moved (expected ${opts.expectedTip.slice(0, 7)}, found ${tip?.slice(0, 7) ?? "none"}). Not pushing; report instead.`,
     );
@@ -89,9 +102,9 @@ export async function commitAndPush(opts: {
   checkFixPaths(staged.split("\0").filter(Boolean));
   const bot = botIdentity();
   const identity = ["-c", `user.name=${bot.name}`, "-c", `user.email=${bot.email}`];
-  await git(dir, [...identity, "commit", "-q", "-F", "-"], { input: opts.message });
+  await git(dir, [...identity, "commit", "-q", "-F", "-"], { input: `${opts.message.trimEnd()}\n${opts.marker}\n` });
   const sha = await git(dir, ["rev-parse", "HEAD"]);
   // A plain refspec push: the server rejects anything that is not a fast-forward.
   await git(dir, ["push", "-q", "origin", `HEAD:refs/heads/${opts.branch}`], { env: auth });
-  return sha;
+  return { sha, adopted: false };
 }

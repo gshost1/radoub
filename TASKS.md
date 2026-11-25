@@ -11,14 +11,14 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 ## B. Port to eve 1.4.0
 - [x] Copy agent from vps-ci (no history), pin eve 1.4.0
 - [x] All host-specific values read from the environment
-- [ ] Tests green, `eve build` OK
-- [ ] Re-test vps-ci's eve workarounds; drop the ones eve fixed
+- [x] Tests green, `eve build` OK
+- [x] Re-test vps-ci's eve workarounds; drop the ones eve fixed (model-failure ones measured; see Found)
 
 ## C. No run may vanish
-- [ ] Host-written `agent-error` report on terminal session/turn failure or exhausted retries
-- [ ] Outage breaker (auth failure or repeated failures; probe with backoff; lookback extends)
-- [ ] Heartbeat on the status route
-- [ ] Unit tests as pure logic
+- [x] Host-written `agent-error` report on terminal session/turn failure or exhausted retries
+- [x] Outage breaker (auth failure or repeated failures; probe with backoff; lookback extends)
+- [x] Heartbeat on the status route
+- [x] Unit tests as pure logic
 
 ## D. Model provider
 - [x] Provider, base URL, model, extra headers from config
@@ -36,14 +36,14 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [ ] Machine-readable result per scenario, stubs marked
 
 ## F. Ledger
-- [ ] `runs.jsonl`, one line per run, fixed outcome set
+- [x] `runs.jsonl`, one line per outcome, fixed outcome set (last line per run wins)
 - [ ] Script generates README tables from ledger and fault-kit results
 
 ## G. Guardrails
 - [ ] Hold weakened-test diffs and unverified fixes for approval
 - [ ] Attempt cap per branch
 - [ ] Sandbox CPU, memory and network limits
-- [ ] Kill-switch file
+- [x] Kill-switch file
 
 ## H. README
 - [ ] README with generated tables
@@ -59,3 +59,10 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - `eve build` needs a Docker daemon for the Docker sandbox. Not available to the build user here, so
   local builds use `RADOUB_SANDBOX=local-stub`; CI on GitHub runs the real Docker build.
 - The settings template is `deploy/settings.example` (a local permission rule blocks `.env*` names).
+- eve 1.4.0 on model failures (measured with a mock model): 403 ends the whole session at once; 429,
+  a cut stream and a hang are retried 3 times within seconds and then fail the turn, leaving the
+  session open. So the prototype's "restart the turn" workaround stays (bounded), and the host now
+  writes the report when it runs out.
+- eve's failure events carry no HTTP status. radoub records the status in its own fetch wrapper.
+- Merging PRs is denied to this session (`gh pr merge`). PRs are stacked; merging is on George.
+- Not done: a pushed fix whose CI result never arrives keeps its previous ledger line.

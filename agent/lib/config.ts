@@ -110,11 +110,20 @@ export interface PollConfig {
   lookbackMs: number;
   /** The furthest an outage may extend the lookback. */
   maxLookbackMs: number;
+  /** A dispatched run with no report after this long gets a host-written error report. */
+  runDeadlineMs: number;
+}
+
+/** Probe backoff during an outage: first wait, and the cap it doubles up to. */
+export function probeTiming(env: Env = process.env): { baseMs: number; maxMs: number } {
+  const baseMs = int(env, "RADOUB_PROBE_BASE_SECONDS", 1800, 1, 86_400) * 1000;
+  return { baseMs, maxMs: Math.max(baseMs, int(env, "RADOUB_PROBE_MAX_SECONDS", 21_600, 1, 7 * 86_400) * 1000) };
 }
 
 export function poll(env: Env = process.env): PollConfig {
   return {
     lookbackMs: int(env, "RADOUB_LOOKBACK_MINUTES", 120, 5, 7 * 24 * 60) * 60_000,
     maxLookbackMs: int(env, "RADOUB_MAX_LOOKBACK_HOURS", 72, 1, 30 * 24) * 3_600_000,
+    runDeadlineMs: int(env, "RADOUB_RUN_DEADLINE_MINUTES", 180, 5, 7 * 24 * 60) * 60_000,
   };
 }

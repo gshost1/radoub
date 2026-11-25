@@ -4,21 +4,13 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { defineAgent, defineDynamic } from "eve";
 
 import { applyBodyOverrides, parseModelConfig, requestHeaders, type ModelConfig } from "./lib/model.ts";
+import { observedFetch } from "./lib/observe.ts";
 
 let cached: ModelConfig | undefined;
 
 function modelConfig(): ModelConfig {
   cached ??= parseModelConfig(process.env, (path) => readFileSync(path, "utf8"));
   return cached;
-}
-
-/** Aborts a request that the provider leaves hanging; eve then sees a failed model call. */
-function withTimeout(timeoutMs: number): typeof fetch {
-  return (input, init) => {
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    return fetch(input, { ...init, signal });
-  };
 }
 
 export default defineAgent({
@@ -38,7 +30,9 @@ export default defineAgent({
       apiKey: endpoint.apiKey,
       headers: requestHeaders(endpoint, ctx.session.id),
       includeUsage: true,
-      fetch: withTimeout(config.timeoutMs),
+      // Aborts a request the provider leaves hanging (eve then sees a failed model call), and
+      // records each answer's HTTP status for the outage breaker.
+      fetch: observedFetch(ctx.session.id, config.timeoutMs),
       transformRequestBody: (body) => applyBodyOverrides(body, endpoint.body),
     });
     return { model: provider(config.model), ...selection };

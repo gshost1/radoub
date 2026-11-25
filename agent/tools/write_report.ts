@@ -1,10 +1,10 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 
-import { github, reportRepo } from "../lib/config.ts";
-import { gh } from "../lib/github.ts";
+import { settleOutcome } from "../lib/ledger.ts";
 import { reportBody, reportTitle, VERIFICATION, type Verification } from "../lib/report.ts";
-import { getRunFor, saveDryRunFile, updateState } from "../lib/state.ts";
+import { upsertRunReport } from "../lib/reports.ts";
+import { getRunFor, updateState } from "../lib/state.ts";
 
 export default defineTool({
   description:
@@ -15,32 +15,28 @@ export default defineTool({
     diagnosis: z.string().min(20).max(20_000).describe("Markdown: the failing step, the cause with evidence, and what the fix changes"),
     verification: z.enum(Object.keys(VERIFICATION) as [Verification, ...Verification[]]),
     verificationNotes: z.string().max(5000).optional().describe("Commands run and their outcome"),
+    flake: z
+      .boolean()
+      .optional()
+      .describe("Only with no-fix: true when the failure is a flake and you have the evidence (a pass on the same commit, or the same failure on unrelated commits)"),
   }),
-  async execute({ run: address, summary, diagnosis, verification, verificationNotes }, ctx) {
-    const REPORT_REPO = reportRepo();
+  async execute({ run: address, summary, diagnosis, verification, verificationNotes, flake }, ctx) {
     const run = getRunFor(address, ctx.session.id);
     const title = reportTitle(run, summary);
     const body = reportBody(run, { diagnosis, verification, verificationNotes });
-    const labels = ["ci-failure", verification];
-    if (run.dryRun) {
-      const saved = saveDryRunFile(address, ".md", `# ${title}\n\nlabels: ${labels.join(", ")}\n\n${body}\n`);
-      await updateState((s) => {
-        s.runs[address]!.dryReport = saved;
-      });
-      return { dryRun: true, saved };
-    }
-    if (run.issueNumber) {
-      await gh(REPORT_REPO, "PATCH", `/repos/${REPORT_REPO}/issues/${run.issueNumber}`, { title, body, labels });
-      return { issue: `${github().webUrl}/${REPORT_REPO}/issues/${run.issueNumber}`, updated: true };
-    }
-    const issue = await gh<{ number: number; html_url: string }>(REPORT_REPO, "POST", `/repos/${REPORT_REPO}/issues`, {
-      title,
-      body,
-      labels,
-    });
+    const labels = ["ci-failure", verification, ...(flake && run.fixShas.length === 0 ? ["flake"] : [])];
+    const { where, updated } = await upsertRunReport(address, { title, body, labels });
     await updateState((s) => {
-      s.runs[address]!.issueNumber = issue.number;
+      const r = s.runs[address]!;
+      r.reported = true;
+      r.verification = verification;
+      r.flake = flake === true && r.fixShas.length === 0;
+      if (r.ci?.conclusion === "failure" && r.ci.sha === r.fixShas.at(-1)) r.reportedAfterRedCi = true;
+      // The model's report replaces any error the host recorded for this run.
+      delete r.pendingError;
+      delete r.nudge;
     });
-    return { issue: issue.html_url, updated: false };
+    await settleOutcome(address);
+    return run.dryRun ? { dryRun: true, saved: where } : { issue: where, updated };
   },
 });

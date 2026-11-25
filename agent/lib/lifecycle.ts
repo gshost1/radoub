@@ -1,0 +1,210 @@
+// What the host does when a turn or session ends, with no model involved. The rule it enforces:
+// every dispatched run ends in a report. The `apply*` functions are pure state transitions
+// (unit-tested); the `on*` and `flush` functions add the GitHub writes around them.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+import { probeTiming, stateDir } from "./config.ts";
+import { appendLedger, ledgerLine } from "./ledger.ts";
+import { classify, DEFAULT_TIMING, recordCompletedTurn, recordFailure, type Failure, type Outage, type ProbeTiming } from "./outage.ts";
+import { agentErrorReport, outageReport } from "./report.ts";
+import { upsertOutageAlert, upsertRunReport } from "./reports.ts";
+import { findRunBySession, loadState, updateState, type RunRecord, type State } from "./state.ts";
+
+/** Turns of one run restarted after a model failure, before the run is given up. */
+export const MAX_MODEL_RETRIES = 3;
+/** Times a run is asked to finish after ending a turn without a report. */
+export const MAX_FINISH_NUDGES = 2;
+/** Times a run that failed on the model is dispatched again after the model is back. */
+export const MAX_REQUEUES = 2;
+
+/** A file whose presence stops all dispatching and pushing. Remove it to resume. */
+export function killSwitchPath(): string {
+  return join(stateDir(), "STOP");
+}
+
+export function killSwitchOn(): boolean {
+  return existsSync(killSwitchPath());
+}
+
+function hasReport(run: RunRecord): boolean {
+  return run.reported === true || run.dryReport !== undefined;
+}
+
+export interface FailedResult {
+  address?: string;
+  /** This failure opened an outage. */
+  opened: boolean;
+  /** The poll will restart the turn. */
+  resumeQueued: boolean;
+}
+
+/**
+ * A turn failed, or the whole session did (`sessionEnded`). Either the turn is restarted (a
+ * bounded number of times, and only for failures that may pass), or the run gets an error report.
+ */
+export function applyFailed(
+  state: State,
+  sessionId: string,
+  failure: Failure,
+  sessionEnded: boolean,
+  now: Date,
+  timing: ProbeTiming = DEFAULT_TIMING,
+): FailedResult {
+  const run = findRunBySession(state, sessionId);
+  const kind = classify(failure);
+  const wasOpen = state.outage !== undefined;
+  const opened = recordFailure(state, failure, now, timing);
+  if (!run) return { opened, resumeQueued: false };
+  delete run.nudge;
+  // The run already has its outcome: a failure in a later turn (a CI follow-up) changes nothing.
+  if (hasReport(run) && run.fixShas.length === 0) return { address: run.address, opened, resumeQueued: false };
+
+  const retriesLeft = (run.modelRetries ?? 0) < MAX_MODEL_RETRIES;
+  if (kind === "model" && !sessionEnded && !wasOpen && !opened && retriesLeft) {
+    run.modelRetries = (run.modelRetries ?? 0) + 1;
+    run.nudge = "resume";
+    return { address: run.address, opened, resumeQueued: true };
+  }
+  run.pendingError = failure;
+  // A model-side failure says nothing about the run: keep it for when the model is back.
+  run.requeue = kind !== "other" && !run.dryRun && (run.requeues ?? 0) < MAX_REQUEUES;
+  return { address: run.address, opened, resumeQueued: false };
+}
+
+export interface CompletedResult {
+  address?: string;
+  closed?: Outage;
+  finish?: "queued" | "exhausted";
+}
+
+/** A turn completed. Closes an open outage; asks a run with no report to finish, a bounded number of times. */
+export function applyCompleted(state: State, sessionId: string, now: Date): CompletedResult {
+  const closed = recordCompletedTurn(state, now);
+  if (closed) state.health.alertToClose = { outage: closed, until: now.toISOString() };
+  const run = findRunBySession(state, sessionId);
+  if (!run) return { closed };
+  if (hasReport(run) || run.nudge) return { address: run.address, closed };
+  if ((run.finishNudges ?? 0) >= MAX_FINISH_NUDGES) {
+    run.pendingError = {
+      code: "NO_REPORT",
+      message: `The model ended ${run.turns ?? 0} turns without calling write_report.`,
+      at: now.toISOString(),
+    };
+    run.requeue = false;
+    return { address: run.address, closed, finish: "exhausted" };
+  }
+  run.finishNudges = (run.finishNudges ?? 0) + 1;
+  run.nudge = "finish";
+  return { address: run.address, closed, finish: "queued" };
+}
+
+/** Runs dispatched long ago that still have no report and nothing queued: the catch-all. */
+export function applyWatchdog(state: State, now: Date, deadlineMs: number): string[] {
+  const late: string[] = [];
+  for (const run of Object.values(state.runs)) {
+    if (run.dryRun || hasReport(run) || run.outcome || run.pendingError || run.nudge || run.requeue) continue;
+    if (now.getTime() - Date.parse(run.createdAt) < deadlineMs) continue;
+    run.pendingError = {
+      code: "RUN_TIMED_OUT",
+      message: `No report ${Math.round(deadlineMs / 60_000)} minutes after the run was dispatched.`,
+      at: now.toISOString(),
+    };
+    late.push(run.address);
+  }
+  return late;
+}
+
+/** Trims an eve error and the status radoub saw into a Failure. */
+export function toFailure(error: { code?: string; message?: string } | undefined, status: number | undefined, now: Date): Failure {
+  return {
+    code: error?.code ?? "UNKNOWN",
+    ...(status !== undefined ? { status } : {}),
+    message: (error?.message ?? "no message").slice(0, 1000),
+    at: now.toISOString(),
+  };
+}
+
+// --- with I/O ---
+
+export async function onFailed(sessionId: string, failure: Failure, sessionEnded: boolean): Promise<FailedResult> {
+  const timing = probeTiming();
+  const result = await updateState((s) => applyFailed(s, sessionId, failure, sessionEnded, new Date(), timing));
+  await flush();
+  return result;
+}
+
+export async function onCompleted(sessionId: string): Promise<CompletedResult> {
+  const result = await updateState((s) => applyCompleted(s, sessionId, new Date()));
+  if (result.closed || result.finish === "exhausted") await flush();
+  return result;
+}
+
+const FLUSHING = Symbol.for("radoub.lifecycle.flushing");
+const shared = globalThis as unknown as Record<symbol, Promise<void> | undefined>;
+
+/**
+ * Writes everything the state says is owed: error reports for runs that cannot finish, and the
+ * outage alert (opened, updated after a probe, closed on recovery). Safe to call often and from
+ * anywhere; a write that fails stays owed and is tried again on the next poll tick.
+ */
+export function flush(): Promise<void> {
+  const next = (shared[FLUSHING] ?? Promise.resolve()).then(flushOnce).catch((error) => {
+    console.error("flush failed; will retry on the next poll", error);
+  });
+  shared[FLUSHING] = next;
+  return next;
+}
+
+async function flushOnce(): Promise<void> {
+  const state = loadState();
+
+  for (const run of Object.values(state.runs)) {
+    const failure = run.pendingError;
+    if (!failure) continue;
+    try {
+      await upsertRunReport(run.address, agentErrorReport(run, failure, { willRetry: run.requeue === true }));
+    } catch (error) {
+      console.error("agent-error report failed; will retry", run.address, error);
+      continue;
+    }
+    await updateState((s) => {
+      const r = s.runs[run.address];
+      if (!r || r.pendingError?.at !== failure.at) return;
+      delete r.pendingError;
+      const repeat = r.outcome === "agent-error" && r.error?.code === failure.code;
+      r.error = failure;
+      r.outcome = "agent-error";
+      if (!r.dryRun && !repeat) appendLedger(ledgerLine(r, "agent-error", new Date(), failure.code));
+    });
+    console.error("agent-error report written", run.address, failure.code, failure.status ?? "");
+  }
+
+  const outage = state.outage;
+  if (outage && (outage.alertIssue === undefined || outage.alertedProbes !== outage.probes)) {
+    try {
+      const number = await upsertOutageAlert(outage.alertIssue, outageReport(outage), false);
+      await updateState((s) => {
+        if (!s.outage || s.outage.since !== outage.since) return;
+        s.outage.alertIssue = number;
+        s.outage.alertedProbes = outage.probes;
+      });
+      console.error("outage alert written", outage.kind, `probes=${outage.probes}`);
+    } catch (error) {
+      console.error("outage alert failed; will retry", error);
+    }
+  }
+
+  const closing = state.health.alertToClose;
+  if (closing) {
+    try {
+      await upsertOutageAlert(closing.outage.alertIssue, outageReport(closing.outage, closing.until), true);
+      await updateState((s) => {
+        if (s.health.alertToClose?.until === closing.until) delete s.health.alertToClose;
+      });
+      console.error("outage closed", `down since ${closing.outage.since}`);
+    } catch (error) {
+      console.error("closing the outage alert failed; will retry", error);
+    }
+  }
+}

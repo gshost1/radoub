@@ -53,7 +53,9 @@ export function reportBody(
     fixes.length ? "Pending." : "n/a",
     "",
     `<!-- radoub run=${run.address} -->`,
-  ].join("\n");
+  ]
+    .filter((line, index, all) => !(line === "" && all[index - 1] === ""))
+    .join("\n");
 }
 
 export function ciSection(body: string, line: string): string {
@@ -65,4 +67,93 @@ export function ciSection(body: string, line: string): string {
   const current = end === -1 ? rest : rest.slice(0, end);
   const replaced = current === "Pending." ? line : `${current}\n${line}`;
   return body.slice(0, at + marker.length) + replaced + (end === -1 ? "" : rest.slice(end));
+}
+
+/** Upstream text is untrusted: one line, bounded, no mentions, no code-fence breakout. */
+export function quoteUpstream(text: string, max = 600): string {
+  const flat = defang(text.replace(/\s+/g, " ").trim()).replace(/`/g, "'");
+  return flat.length > max ? `${flat.slice(0, max)} …` : flat;
+}
+
+const ERROR_HELP: Record<string, string> = {
+  NO_REPORT: "The model ended its turn without writing a report, also after being asked to finish.",
+  RUN_TIMED_OUT: "The run produced no report within the deadline. The session may have been lost.",
+  CI_RESULT_MISSING: "A fix was pushed, but no CI result for it was seen within the deadline.",
+};
+
+/** The report the host writes, with no model involved, when a run cannot finish. */
+export function agentErrorReport(
+  run: RunRecord,
+  failure: { code: string; status?: number; message: string; at: string },
+  opts: { willRetry: boolean },
+): { title: string; body: string; labels: string[] } {
+  const web = github().webUrl;
+  const fixes = run.fixShas.map((sha) => `- ${web}/${run.repo}/commit/${sha}`);
+  const body = [
+    `**Run:** ${web}/${run.repo}/actions/runs/${run.runId} (attempt ${run.attempt})`,
+    `**Commit:** \`${run.sha.slice(0, 12)}\` on \`${run.branch}\``,
+    "",
+    "## Agent error",
+    "The agent could not finish this run. This report was written by the host, not by the model.",
+    "",
+    `- Code: \`${failure.code.replace(/[^A-Za-z0-9_.-]/g, "")}\``,
+    `- Provider HTTP status: ${failure.status ?? "not seen"}`,
+    `- Message: \`${quoteUpstream(failure.message)}\``,
+    `- At: ${failure.at}`,
+    `- Turns: ${run.turns ?? 0}, restarts after a model failure: ${run.modelRetries ?? 0}`,
+    ERROR_HELP[failure.code] ? `\n${ERROR_HELP[failure.code]}` : "",
+    "",
+    opts.willRetry
+      ? "The run is kept and will be investigated again when the model answers. This report is then replaced."
+      : "The run will not be retried.",
+    "",
+    "## Fix",
+    fixes.length ? fixes.join("\n") : "None pushed.",
+    "",
+    `<!-- radoub run=${run.address} -->`,
+  ]
+    .filter((line, index, all) => !(line === "" && all[index - 1] === ""))
+    .join("\n");
+  return {
+    title: reportTitle(run, `agent error (${failure.code})`),
+    body,
+    labels: ["ci-failure", "agent-error"],
+  };
+}
+
+export const OUTAGE_MARKER = "<!-- radoub outage -->";
+
+/** The single alert for an outage. The same issue is updated on each probe and closed on recovery. */
+export function outageReport(
+  outage: { since: string; kind: string; failure: { code: string; status?: number; message: string }; probes: number; nextProbeAt: string },
+  recoveredAt?: string,
+): { title: string; body: string; labels: string[] } {
+  const cause =
+    outage.kind === "auth"
+      ? "The model provider refuses the agent's credential. This does not fix itself."
+      : "Model calls keep failing.";
+  const body = [
+    recoveredAt ? `**Recovered** at ${recoveredAt}.` : "**The agent is not investigating CI failures.**",
+    "",
+    `- Since: ${outage.since}`,
+    `- Cause: ${cause}`,
+    `- Code: \`${outage.failure.code.replace(/[^A-Za-z0-9_.-]/g, "")}\``,
+    `- Provider HTTP status: ${outage.failure.status ?? "not seen"}`,
+    `- Message: \`${quoteUpstream(outage.failure.message)}\``,
+    `- Probes sent: ${outage.probes}`,
+    recoveredAt ? "" : `- Next probe: ${outage.nextProbeAt}`,
+    "",
+    recoveredAt
+      ? "Red runs from the outage window are being picked up now, as far back as the lookback cap allows."
+      : "While this is open the poll dispatches nothing and marks no run as handled. One run is let through as a probe after each backoff. The first completed turn closes this.",
+    "",
+    OUTAGE_MARKER,
+  ]
+    .filter((line, index, all) => !(line === "" && all[index - 1] === ""))
+    .join("\n");
+  return {
+    title: recoveredAt ? `Outage over: model answers again (down since ${outage.since})` : `Outage: model calls failing since ${outage.since}`,
+    body,
+    labels: ["outage"],
+  };
 }
