@@ -69,10 +69,11 @@ RADOUB_MODEL=
 #RADOUB_MAX_FIXES_PER_BRANCH_PER_DAY=3
 
 # --- Sandbox -----------------------------------------------------------------
-# docker (default) or local-stub. local-stub isolates nothing and is refused unless
+# docker (default), vercel, or local-stub. local-stub isolates nothing and is refused unless
 # RADOUB_TEST_MODE=1. Never set RADOUB_TEST_MODE in production: it also allows non-https GitHub URLs.
+# RADOUB_SANDBOX must match between `eve build` and run time.
 #RADOUB_SANDBOX=docker
-# Limits applied to each sandbox container.
+# Limits applied to each Docker sandbox container.
 #RADOUB_SANDBOX_CPUS=2
 #RADOUB_SANDBOX_MEMORY_MB=4096
 #RADOUB_SANDBOX_PIDS=1024
@@ -81,3 +82,17 @@ RADOUB_MODEL=
 RADOUB_SANDBOX_NETWORK=radoub-sandbox
 # Only to run without that network, on Docker's default bridge, which can reach the host:
 #RADOUB_SANDBOX_OPEN_NETWORK=1
+
+# Optional: Vercel Sandbox (RADOUB_SANDBOX=vercel). Runs each investigation in a remote Linux
+# microVM on Vercel (no local Docker daemon or host firewall rules required).
+# Credentials come from RADOUB_VERCEL_TOKEN_PATH (mode 0600) + team/project ids, or from eve's
+# standard VERCEL_OIDC_TOKEN / VERCEL_TOKEN + VERCEL_TEAM_ID + VERCEL_PROJECT_ID environment vars.
+#RADOUB_VERCEL_TOKEN_PATH=/etc/radoub/vercel.token
+#RADOUB_VERCEL_TEAM_ID=
+#RADOUB_VERCEL_PROJECT_ID=
+#RADOUB_VERCEL_REGION=iad1
+#RADOUB_VERCEL_IMAGE=
+#RADOUB_VERCEL_NETWORK_POLICY=allow-all
+# 1 vCPU = 2 GB RAM, 2 vCPUs = 4 GB RAM. Timeout is extended by eve while commands are active.
+#RADOUB_SANDBOX_VCPUS=2
+#RADOUB_SANDBOX_TIMEOUT_MINUTES=15
