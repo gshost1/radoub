@@ -158,7 +158,7 @@ npm run build          # builds the sandbox image, needs Docker
 npm start              # serves on 127.0.0.1 only
 ```
 
-Every setting is an environment variable. `deploy/settings.example` lists them all. Docker is the default sandbox; set `RADOUB_SANDBOX=vercel` (and build with `npm run build:vercel`) to run investigations in remote Vercel Sandboxes instead of local Docker containers. `deploy/deploy.sh` ships, builds and restarts the service on a host in one command; `deploy/provision.sh` prepares the host once, including a sandbox network that cannot reach the host or private address ranges.
+Every setting is an environment variable. `deploy/settings.example` lists them all. Docker is the default sandbox; set `RADOUB_SANDBOX=vercel` (and build with `npm run build:vercel`) to run investigations in remote Vercel Sandboxes instead of local Docker containers. For the default Docker host setup, `deploy/deploy.sh` ships, builds and restarts the service in one command and `deploy/provision.sh` prepares the host once, including a sandbox network that cannot reach the host or private address ranges.
 
 | Path | What is there |
 |---|---|

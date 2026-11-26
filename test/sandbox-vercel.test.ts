@@ -20,6 +20,7 @@ test("parseVercelSandboxConfig defaults keep resource cost bounded and defer aut
   assert.deepEqual(parseVercelSandboxConfig({}, noRead), {
     environment: {},
     open: {
+      env: { CI: "true", PIP_BREAK_SYSTEM_PACKAGES: "1" },
       networkPolicy: "allow-all",
       resources: { vcpus: 2 },
       timeout: 15 * 60_000,
@@ -53,6 +54,7 @@ test("parseVercelSandboxConfig reads RADOUB_VERCEL_TOKEN_PATH and validates all 
       image: "vcr.vercel.com/vercel/eve/base:1.4.0",
     },
     open: {
+      env: { CI: "true", PIP_BREAK_SYSTEM_PACKAGES: "1" },
       networkPolicy: "deny-all",
       resources: { vcpus: 1 },
       timeout: 5 * 60_000,
@@ -60,7 +62,7 @@ test("parseVercelSandboxConfig reads RADOUB_VERCEL_TOKEN_PATH and validates all 
   });
 });
 
-test("RADOUB_VERCEL_TOKEN_PATH accepts standard VERCEL_TEAM_ID and VERCEL_PROJECT_ID", () => {
+test("RADOUB_VERCEL_TOKEN_PATH accepts standard VERCEL_TEAM_ID, VERCEL_ORG_ID and VERCEL_PROJECT_ID", () => {
   const cfg = parseVercelSandboxConfig(
     {
       RADOUB_VERCEL_TOKEN_PATH: "/etc/radoub/vercel.token",
@@ -72,17 +74,32 @@ test("RADOUB_VERCEL_TOKEN_PATH accepts standard VERCEL_TEAM_ID and VERCEL_PROJEC
   assert.equal(cfg.environment.token, "vcp_tok");
   assert.equal(cfg.environment.teamId, undefined);
   assert.equal(cfg.environment.projectId, undefined);
+  const orgCfg = parseVercelSandboxConfig(
+    {
+      RADOUB_VERCEL_TOKEN_PATH: "/etc/radoub/vercel.token",
+      VERCEL_ORG_ID: "team_2",
+      VERCEL_PROJECT_ID: "prj_2",
+    },
+    () => "vcp_tok2",
+  );
+  assert.equal(orgCfg.environment.token, "vcp_tok2");
 });
 
-test("parseVercelSandboxConfig rejects empty token files, missing IDs, and malformed values", () => {
+test("parseVercelSandboxConfig rejects empty/multiline token files, missing IDs, and malformed values", () => {
   assert.throws(
     () => parseVercelSandboxConfig({ RADOUB_VERCEL_TOKEN_PATH: "/tmp/empty", RADOUB_VERCEL_TEAM_ID: "t", RADOUB_VERCEL_PROJECT_ID: "p" }, () => "  \n"),
     /empty file/,
   );
+  assert.throws(
+    () => parseVercelSandboxConfig({ RADOUB_VERCEL_TOKEN_PATH: "/tmp/multi", RADOUB_VERCEL_TEAM_ID: "t", RADOUB_VERCEL_PROJECT_ID: "p" }, () => "tok1\ntok2"),
+    /without whitespace/,
+  );
   assert.throws(() => parseVercelSandboxConfig({ RADOUB_VERCEL_TOKEN_PATH: "/tmp/tok" }, () => "tok"), /team id.*project id/);
   assert.throws(() => parseVercelSandboxConfig({ RADOUB_SANDBOX_VCPUS: "0" }, noRead), /RADOUB_SANDBOX_VCPUS/);
   assert.throws(() => parseVercelSandboxConfig({ RADOUB_SANDBOX_VCPUS: "1.5" }, noRead), /RADOUB_SANDBOX_VCPUS/);
+  assert.throws(() => parseVercelSandboxConfig({ RADOUB_SANDBOX_VCPUS: "33" }, noRead), /RADOUB_SANDBOX_VCPUS/);
   assert.throws(() => parseVercelSandboxConfig({ RADOUB_SANDBOX_TIMEOUT_MINUTES: "0" }, noRead), /RADOUB_SANDBOX_TIMEOUT_MINUTES/);
+  assert.throws(() => parseVercelSandboxConfig({ RADOUB_SANDBOX_TIMEOUT_MINUTES: "301" }, noRead), /RADOUB_SANDBOX_TIMEOUT_MINUTES/);
   assert.throws(() => parseVercelSandboxConfig({ RADOUB_VERCEL_REGION: "IAD 1" }, noRead), /RADOUB_VERCEL_REGION/);
   assert.throws(() => parseVercelSandboxConfig({ RADOUB_VERCEL_TEAM_ID: "team/evil" }, noRead), /RADOUB_VERCEL_TEAM_ID/);
   assert.throws(() => parseVercelSandboxConfig({ RADOUB_VERCEL_IMAGE: "img with spaces" }, noRead), /RADOUB_VERCEL_IMAGE/);

@@ -65,6 +65,7 @@ export function parseVercelSandboxConfig(env: Env, readSecret: (path: string) =>
   if (tokenPath) {
     token = readSecret(tokenPath).trim();
     if (!token) throw new Error("RADOUB_VERCEL_TOKEN_PATH points to an empty file.");
+    if (/\s/.test(token)) throw new Error("RADOUB_VERCEL_TOKEN_PATH must contain a single token without whitespace.");
     const hasTeam = Boolean(teamId || env.VERCEL_TEAM_ID?.trim() || env.VERCEL_ORG_ID?.trim());
     const hasProject = Boolean(projectId || env.VERCEL_PROJECT_ID?.trim());
     if (!hasTeam || !hasProject) {
@@ -89,6 +90,8 @@ export function parseVercelSandboxConfig(env: Env, readSecret: (path: string) =>
       ...(image ? { image } : {}),
     },
     open: {
+      // Match agent/sandbox/Dockerfile so test runners stay non-interactive.
+      env: { CI: "true", PIP_BREAK_SYSTEM_PACKAGES: "1" },
       networkPolicy: policyRaw,
       resources: { vcpus },
       timeout: timeoutMinutes * 60_000,

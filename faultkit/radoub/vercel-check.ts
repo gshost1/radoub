@@ -8,10 +8,10 @@
 // Or use RADOUB_VERCEL_TOKEN_PATH (+ RADOUB_VERCEL_TEAM_ID / RADOUB_VERCEL_PROJECT_ID) or
 // VERCEL_OIDC_TOKEN. Results go to faultkit/out/vercel-sandbox/result.json (not committed).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { runScenarios, type Scenario } from "../scenario.ts";
-import { checkSharedInvariants, createWorld, eveVersion, PROJECT_DIR, STUBS, waitForReport } from "./world.ts";
+import { checkSharedInvariants, createWorld, eveVersion, PROJECT_DIR, STUBS } from "./world.ts";
 
 const PASSTHROUGH_KEYS = [
   "VERCEL_TOKEN",
@@ -39,7 +39,15 @@ async function main(): Promise<number> {
   };
   for (const key of PASSTHROUGH_KEYS) {
     const value = process.env[key]?.trim();
-    if (value) vercelEnv[key] = value;
+    if (!value) continue;
+    if (key === "RADOUB_VERCEL_TOKEN_PATH") {
+      // The agent starts with cwd set to a temp appDir, so relative paths must be resolved here.
+      const abs = resolve(value);
+      if (!existsSync(abs)) throw new Error(`RADOUB_VERCEL_TOKEN_PATH does not exist: ${abs}`);
+      vercelEnv[key] = abs;
+    } else {
+      vercelEnv[key] = value;
+    }
   }
 
   const name = "vercel-sandbox";
@@ -56,16 +64,26 @@ async function main(): Promise<number> {
       const address = world.address(world.gh.addFailedRun());
       try {
         await world.poll();
-        const run = await waitForReport(world, address, 5 * 60_000);
+        // Any report ends the wait: the model's, a held fix, or the host's error report.
+        const run = await world.waitFor(
+          "a report for the run",
+          () => {
+            const now = world.run(address);
+            return now?.issueNumber && (now.reported || now.approval || now.outcome) && !now.pendingError ? now : null;
+          },
+          5 * 60_000,
+        );
+        const labels = world.reportsFor(address)[0]?.labels ?? [];
+        ctx.check("the report is the model's, not an agent-error", run.reported === true && !labels.includes("agent-error"), `labels: ${labels.join(",")}`);
         ctx.check("one fix commit was pushed", run.fixShas.length === 1 && world.fixCommits().length === 1, `${run.fixShas.length} recorded`);
         const sum = run.fixShas.length ? world.gh.remoteFile("sum.sh") : "";
         ctx.check("the fix makes the sum add", /\+/.test(sum) && !/\$1 - \$2/.test(sum), sum.trim().split("\n").at(-1) ?? "");
-        const labels = world.reportsFor(address)[0]?.labels ?? [];
-        ctx.check("the report is the model's, not an agent-error", run.reported === true && !labels.includes("agent-error"), `labels: ${labels.join(",")}`);
-        world.gh.addBotRun(run.fixShas[0]!, "success");
-        await world.poll();
-        await world.waitFor("the green CI result to be recorded", () => world.run(address)?.outcome === "fix-green", 2 * 60_000);
-        ctx.check("the green CI result is recorded as fix-green", world.run(address)?.outcome === "fix-green");
+        if (run.fixShas.length === 1 && !run.approval) {
+          world.gh.addBotRun(run.fixShas[0]!, "success");
+          await world.poll();
+          await world.waitFor("the green CI result to be recorded", () => world.run(address)?.outcome === "fix-green", 2 * 60_000);
+          ctx.check("the green CI result is recorded as fix-green", world.run(address)?.outcome === "fix-green");
+        }
         checkSharedInvariants(ctx, world);
       } finally {
         ctx.note("vcpus", Number(vercelEnv.RADOUB_SANDBOX_VCPUS));
