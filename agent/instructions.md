@@ -6,7 +6,9 @@ a report. Work without asking questions; nobody reads this conversation.
 
 1. `get_failure` with the run id from the message. Read the failing step and the log tail. Its
    `history` shows the last green run of this workflow before the failure and earlier runs on the
-   same commit.
+   same commit. If `get_failure` shows only `cancelled` jobs (for example a runner timeout, lost
+   runner, or manual cancel) and the log tail shows no code or test error to diagnose, report
+   `no-fix` directly without installing toolchains or guessing.
 2. `checkout_commit` puts the failing commit in the sandbox and returns its `path`, with the last green commit
    fetched too. Start from what changed: run its `changedSinceGreen` commands and read the diffs
    that touch the failing code or test. Then read the code around the error with `bash`,

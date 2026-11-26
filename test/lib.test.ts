@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { checkFixPaths } from "../agent/lib/guards.ts";
 import { pickHistory, type PastRun } from "../agent/lib/history.ts";
-import { runnerKind, tailLog } from "../agent/lib/logs.ts";
+import { failedStepNames, runnerKind, selectFailedJobs, summarizeJobConclusions, tailLog } from "../agent/lib/logs.ts";
 import { ciSection, defang, reportBody } from "../agent/lib/report.ts";
 import type { RunRecord } from "../agent/lib/state.ts";
 
@@ -27,6 +27,60 @@ test("runnerKind", () => {
   assert.equal(runnerKind(["macos-latest"]), "macos");
   assert.equal(runnerKind(["self-hosted", "linux", "x64"]), "linux");
   assert.equal(runnerKind(["ubuntu-latest"]), "linux");
+});
+
+test("selectFailedJobs prefers real failures and falls back to cancelled/non-passing jobs", () => {
+  const mixed = [
+    { name: "lint", conclusion: "success" },
+    { name: "test", conclusion: "failure" },
+    { name: "deploy", conclusion: "cancelled" },
+  ];
+  assert.deepEqual(selectFailedJobs(mixed), { failed: [{ name: "test", conclusion: "failure" }], fallback: false });
+
+  const timedOut = [
+    { name: "lint", conclusion: "success" },
+    { name: "e2e", conclusion: "timed_out" },
+    { name: "other", conclusion: "cancelled" },
+  ];
+  assert.deepEqual(selectFailedJobs(timedOut), { failed: [{ name: "e2e", conclusion: "timed_out" }], fallback: false });
+
+  const cancelledOnly = [
+    { name: "format", conclusion: "success" },
+    { name: "skipped", conclusion: "skipped" },
+    { name: "macos-e2e", conclusion: "cancelled" },
+  ];
+  assert.deepEqual(selectFailedJobs(cancelledOnly), { failed: [{ name: "macos-e2e", conclusion: "cancelled" }], fallback: true });
+
+  const allGreen = [
+    { name: "format", conclusion: "success" },
+    { name: "optional", conclusion: "neutral" },
+  ];
+  assert.deepEqual(selectFailedJobs(allGreen), { failed: [], fallback: false });
+  assert.deepEqual(summarizeJobConclusions([...cancelledOnly, { conclusion: null }]), {
+    success: 1,
+    skipped: 1,
+    cancelled: 1,
+    in_progress: 1,
+  });
+});
+
+test("failedStepNames prefers failure/timed_out and falls back to cancelled", () => {
+  assert.deepEqual(
+    failedStepNames([
+      { name: "checkout", conclusion: "success" },
+      { name: "test", conclusion: "failure" },
+      { name: "cleanup", conclusion: "cancelled" },
+    ]),
+    ["test"],
+  );
+  assert.deepEqual(
+    failedStepNames([
+      { name: "checkout", conclusion: "success" },
+      { name: "e2e", conclusion: "cancelled" },
+    ]),
+    ["e2e"],
+  );
+  assert.deepEqual(failedStepNames(undefined), []);
 });
 
 test("checkFixPaths blocks workflows and empty fixes", () => {
