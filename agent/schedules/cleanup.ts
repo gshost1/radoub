@@ -18,6 +18,8 @@ async function docker(args: string[]): Promise<string> {
 export default defineSchedule({
   cron: "17 4 * * *",
   async run({ waitUntil }) {
+    // Only Docker containers need local pruning; Vercel Sandboxes stop on idle and expire remotely.
+    if ((process.env.RADOUB_SANDBOX?.trim() || "docker") !== "docker") return;
     const work = (async () => {
       const running = await docker(["ps", "--filter", LABEL, "--format", "{{.ID}} {{.CreatedAt}}"]);
       const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
