@@ -20,3 +20,37 @@ export function runnerKind(labels: string[]): RunnerKind {
   if (l.some((x) => x.includes("windows"))) return "windows";
   return "linux";
 }
+
+const PRIMARY_FAILURES = new Set(["failure", "timed_out", "startup_failure"]);
+const PASSING_CONCLUSIONS = new Set(["success", "skipped", "neutral"]);
+
+/**
+ * Picks the jobs responsible for a failed workflow run.
+ * GitHub Actions marks a timed-out or runner-lost job as `cancelled` even when the workflow run's
+ * own conclusion is `failure`, so when no job has a primary failure conclusion we fall back to any
+ * non-passing job rather than returning an empty list.
+ */
+export function selectFailedJobs<T extends { conclusion: string | null }>(jobs: T[]): { failed: T[]; fallback: boolean } {
+  const primary = jobs.filter((j) => j.conclusion !== null && PRIMARY_FAILURES.has(j.conclusion));
+  if (primary.length > 0) return { failed: primary, fallback: false };
+  const nonPassing = jobs.filter((j) => j.conclusion === null || !PASSING_CONCLUSIONS.has(j.conclusion));
+  return { failed: nonPassing, fallback: nonPassing.length > 0 };
+}
+
+/** Counts jobs by their conclusion (or `"in_progress"` when null) for quick diagnosis. */
+export function summarizeJobConclusions(jobs: { conclusion: string | null }[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const job of jobs) {
+    const key = job.conclusion ?? "in_progress";
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/** Returns failing step names; falls back to cancelled steps when no step recorded `failure`/`timed_out`. */
+export function failedStepNames(steps?: { name: string; conclusion: string | null }[]): string[] {
+  const list = steps ?? [];
+  const primary = list.filter((s) => s.conclusion === "failure" || s.conclusion === "timed_out").map((s) => s.name);
+  if (primary.length > 0) return primary;
+  return list.filter((s) => s.conclusion === "cancelled").map((s) => s.name);
+}

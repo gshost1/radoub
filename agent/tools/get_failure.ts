@@ -4,8 +4,8 @@ import { z } from "zod";
 import { github } from "../lib/config.ts";
 import { gh, jobLog } from "../lib/github.ts";
 import { ensureHistory } from "../lib/history.ts";
+import { failedStepNames, runnerKind, selectFailedJobs, summarizeJobConclusions, tailLog } from "../lib/logs.ts";
 import { getRunFor } from "../lib/state.ts";
-import { tailLog, runnerKind } from "../lib/logs.ts";
 
 interface Job {
   id: number;
@@ -15,6 +15,8 @@ interface Job {
   html_url: string;
   steps?: { name: string; number: number; conclusion: string | null }[];
 }
+
+const MAX_JOB_PAGES = 3;
 
 export default defineTool({
   description:
@@ -26,12 +28,17 @@ export default defineTool({
   async execute({ run: address, lines }, ctx) {
     const run = getRunFor(address, ctx.session.id);
     const ci = run.ciRun ?? { runId: run.runId, attempt: run.attempt };
-    const { jobs } = await gh<{ jobs: Job[] }>(
-      run.repo,
-      "GET",
-      `/repos/${run.repo}/actions/runs/${ci.runId}/attempts/${ci.attempt}/jobs?per_page=100`,
-    );
-    const failed = jobs.filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
+    const jobs: Job[] = [];
+    for (let page = 1; page <= MAX_JOB_PAGES; page++) {
+      const { jobs: batch } = await gh<{ jobs: Job[] }>(
+        run.repo,
+        "GET",
+        `/repos/${run.repo}/actions/runs/${ci.runId}/attempts/${ci.attempt}/jobs?per_page=100&page=${page}`,
+      );
+      jobs.push(...batch);
+      if (batch.length < 100) break;
+    }
+    const { failed, fallback } = selectFailedJobs(jobs);
     const out = [];
     for (const job of failed.slice(0, 5)) {
       let log: string;
@@ -42,10 +49,11 @@ export default defineTool({
       }
       out.push({
         job: job.name,
+        conclusion: job.conclusion,
         url: job.html_url,
         runner: runnerKind(job.labels),
         labels: job.labels,
-        failedSteps: (job.steps ?? []).filter((s) => s.conclusion === "failure").map((s) => s.name),
+        failedSteps: failedStepNames(job.steps),
         logTail: log,
       });
     }
@@ -56,6 +64,8 @@ export default defineTool({
       sha: run.lastPushedSha ?? run.sha,
       reportOnly: run.reportOnly,
       runUrl: `${github().webUrl}/${run.repo}/actions/runs/${ci.runId}`,
+      jobsSummary: summarizeJobConclusions(jobs),
+      ...(fallback ? { note: "No job had conclusion failure/timed_out; showing non-passing (e.g. cancelled) jobs." } : {}),
       failedJobs: out,
       otherFailedJobs: failed.slice(5).map((j) => j.name),
       history,
