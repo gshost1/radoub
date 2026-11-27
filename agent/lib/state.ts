@@ -84,7 +84,9 @@ export interface RunRecord {
   /** When push_fix last ran to an end (pushed, saved, refused or failed), or a person decided. */
   pushTriedAt?: string;
   /** The open approval request for the proposed fix, while the turn waits on a person. */
-  approval?: { interactionId: string; at: string; reported?: boolean; patchSha256?: string };
+  approval?: { interactionId: string; at: string; reported?: boolean; patchSha256?: string; decidedBy?: string };
+  /** The run's Slack thread, and the held-push card in it while it waits for a decision. */
+  slack?: { channel: string; ts: string; heldTs?: string; heldText?: string; heldBlocks?: unknown[] };
   /** The patch a person approved. push_fix pushes a held fix only when it is exactly this one. */
   approvedSha256?: string;
   /** Patches a person denied. They cannot be proposed again. */

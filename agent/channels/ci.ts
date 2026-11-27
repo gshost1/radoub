@@ -6,13 +6,11 @@
 // eve listens on loopback only. The POST routes also need the token in <state dir>/operator-token
 // (mode 0600) and are rate limited. A dry run gets the same scope checks as a live run, because
 // the run is read back from GitHub, not taken from the request.
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { timingSafeEqual } from "node:crypto";
 
 import { defineChannel, GET, POST } from "eve/channels";
 
-import { botLogin, isRepoName, owner, stateDir } from "../lib/config.ts";
+import { botLogin, isRepoName, owner } from "../lib/config.ts";
 import type { WorkflowRunEvent } from "../lib/filter.ts";
 import { gh } from "../lib/github.ts";
 import { dryRunIntake, rememberSession } from "../lib/intake.ts";
@@ -20,19 +18,14 @@ import { flush, killSwitchOn, onCompleted, onFailed, toFailure } from "../lib/li
 import { addUsage } from "../lib/ledger.ts";
 import { lastSeen } from "../lib/observe.ts";
 import { waitingForCi } from "../lib/ci-wait.ts";
+import { operatorToken } from "../lib/operator.ts";
 import { runPoll } from "../lib/poll.ts";
+import { settleHeldCard } from "../lib/slack.ts";
 import { findRunBySession, loadState, updateState } from "../lib/state.ts";
 import { OPERATOR_AUTH } from "../tools/push_fix.ts";
 
 const POSTS_PER_HOUR = 60;
 const postTimes: number[] = [];
-
-function operatorToken(): string {
-  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  const path = join(stateDir(), "operator-token");
-  if (!existsSync(path)) writeFileSync(path, randomBytes(32).toString("hex"), { mode: 0o600, flag: "wx" });
-  return readFileSync(path, "utf8").trim();
-}
 
 /** Checks the bearer token and the rate limit. Returns the refusal, or null to go on. */
 function refuse(request: Request): Response | null {
@@ -146,7 +139,7 @@ export default defineChannel<undefined, void, { address: string }>({
     POST("/ci/approve", async (request, { from }) => {
       const refused = refuse(request);
       if (refused) return refused;
-      let input: { run?: unknown; decision?: unknown; note?: unknown; patch?: unknown };
+      let input: { run?: unknown; decision?: unknown; note?: unknown; patch?: unknown; by?: unknown };
       try {
         input = (await request.json()) as typeof input;
       } catch {
@@ -164,14 +157,32 @@ export default defineChannel<undefined, void, { address: string }>({
       if (typeof patch !== "string" || patch.length < 12 || !held.startsWith(patch.toLowerCase())) {
         return new Response("need patch: the start of the held patch's SHA-256, as shown in the report", { status: 409 });
       }
+      // Who decided, as the caller names them (the Slack route passes the clicker's user id).
+      const by = typeof input.by === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(input.by) ? input.by : undefined;
+      // The first decider is recorded; a later click on the same request does not overwrite it.
+      const interactionId = run.approval.interactionId;
+      const named = by
+        ? await updateState((s) => {
+            const r = s.runs[address];
+            if (r?.approval?.interactionId !== interactionId || r.approval.decidedBy) return false;
+            r.approval.decidedBy = by;
+            return true;
+          })
+        : false;
       const answer = { interactionId: run.approval.interactionId, optionId: decision, ...(note ? { text: note.slice(0, 500) } : {}) };
       try {
         await from(address).respond([answer], { auth: OPERATOR_AUTH });
       } catch (error) {
         console.error("approval answer failed", address, error);
+        if (named) {
+          await updateState((s) => {
+            const r = s.runs[address];
+            if (r?.approval?.interactionId === interactionId && r.approval.decidedBy === by) delete r.approval.decidedBy;
+          });
+        }
         return new Response("the session did not accept the answer", { status: 409 });
       }
-      console.error("operator decision", address, decision);
+      console.error("operator decision", address, decision, by ?? "");
       return Response.json({ run: address, decision }, { status: 202 });
     }),
   ],
@@ -246,22 +257,28 @@ export default defineChannel<undefined, void, { address: string }>({
           run.guarded = true;
           return true;
         });
+        // flush writes the held report, and posts the Slack card once that report is written.
         if (held) await flush();
       });
     },
     async "interaction.settled"(event, ctx) {
       await quietly("interaction.settled handler", async () => {
-        await updateState((s) => {
+        const decided = await updateState((s) => {
           const run = findRunBySession(s, ctx.session.id);
-          if (run?.approval?.interactionId !== event.data.interactionId) return;
+          if (run?.approval?.interactionId !== event.data.interactionId) return undefined;
           console.error("approval settled", run.address, event.data.outcome);
+          const by = run.approval.decidedBy;
           const sha = run.approval.patchSha256;
           if (sha && event.data.outcome === "accepted") run.approvedSha256 = sha;
           if (sha && event.data.outcome === "declined") run.deniedSha256 = [...(run.deniedSha256 ?? []), sha].slice(-20);
           delete run.approval;
           // A decision ends the wait for this push, whether or not it goes ahead.
           run.pushTriedAt = new Date().toISOString();
+          return { address: run.address, by };
         });
+        const outcome = event.data.outcome;
+        // Every end of the request takes the buttons away: a decision says who; anything else says nothing was decided.
+        if (decided) void settleHeldCard(decided.address, outcome === "accepted" || outcome === "declined" ? { outcome, by: decided.by ?? "the operator" } : { outcome: "closed" });
       });
     },
     async "session.ended"(event, ctx) {

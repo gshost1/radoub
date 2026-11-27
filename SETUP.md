@@ -162,6 +162,37 @@ RADOUB_DEPLOY_HOST=<ssh-host> RADOUB_PROVISION=1 deploy/deploy.sh
 
 Run `radoub` as a `systemd --user` service pointing `EnvironmentFile=` at `~/.config/radoub/radoub.env` and `ExecStart=` at `node <app-dir>/node_modules/eve/bin/eve.js start --host 127.0.0.1 --port 3100`.
 
+### Slack (optional)
+
+radoub can post each run to one Slack channel, in a thread: the failure, its report, a held fix with **Approve** / **Deny** buttons, and the CI result of the fix. Outages are posted in the channel itself.
+
+1. Create a Slack app from this manifest (api.slack.com/apps → Create New App → From a manifest), with your public host in place of `radoub.example.com`:
+   ```json
+   {
+     "display_information": { "name": "radoub" },
+     "features": {
+       "bot_user": { "display_name": "radoub", "always_online": true },
+       "slash_commands": [{ "command": "/radoub", "url": "https://radoub.example.com/eve/v1/slack", "description": "radoub's status, or your Slack user id", "usage_hint": "[status | whoami]" }]
+     },
+     "oauth_config": { "scopes": { "bot": ["chat:write", "commands"] } },
+     "settings": { "interactivity": { "is_enabled": true, "request_url": "https://radoub.example.com/eve/v1/slack" } }
+   }
+   ```
+   No event subscriptions: radoub reads no Slack messages.
+2. Install it, then save the **Bot User OAuth Token** and the **Signing Secret** (Basic Information) to two files with mode `0600`.
+3. Expose `POST /eve/v1/slack` and nothing else. With a Cloudflare tunnel:
+   ```yaml
+   ingress:
+     - hostname: radoub.example.com
+       path: ^/eve/v1/slack$
+       service: http://127.0.0.1:3100
+     - service: http_status:404
+   ```
+4. Create the channel, `/invite @radoub` into it, and run `/radoub whoami` there: it answers with your user id and the channel id.
+5. Set `RADOUB_SLACK_CHANNEL`, `RADOUB_SLACK_BOT_TOKEN_PATH`, `RADOUB_SLACK_SIGNING_SECRET_PATH` and `RADOUB_SLACK_APPROVERS` (see `deploy/settings.example`), restart, and run `npm run doctor`.
+
+Only the approvers' clicks count. A click is handed to `POST /ci/approve` on loopback with the operator token, so it is checked exactly like an operator's decision: the patch it names must be the one held.
+
 ---
 
 ## Day-to-day operations
@@ -169,5 +200,5 @@ Run `radoub` as a `systemd --user` service pointing `EnvironmentFile=` at `~/.co
 - **Heartbeat:** `curl -s http://127.0.0.1:<port>/ci/status`
 - **Manual poll:** `printf 'header = "authorization: Bearer %s"\n' "$(cat "$RADOUB_STATE_DIR/operator-token")" | curl -fsS --config - -X POST http://127.0.0.1:<port>/ci/poll`
 - **Dry-run a past failure** (pushes nothing, opens no issue): `POST /ci/dry-run` with `{"repo":"<owner>/<repo>","runId":123456}`
-- **Approve or deny a held fix:** `RADOUB_STATE_DIR=<state-dir> deploy/approve.sh '<owner/repo#run.attempt>' approve|deny <patch-id>`
+- **Approve or deny a held fix:** the buttons in Slack, or `RADOUB_STATE_DIR=<state-dir> deploy/approve.sh '<owner/repo#run.attempt>' approve|deny <patch-id>`
 - **Emergency stop:** `touch $RADOUB_STATE_DIR/STOP` *(remove the file to resume)*

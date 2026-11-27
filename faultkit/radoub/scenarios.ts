@@ -7,13 +7,14 @@ import { join } from "node:path";
 
 import { textOf, type ModelRequest, type Reply } from "../mock-model.ts";
 import type { Scenario, ScenarioContext } from "../scenario.ts";
+import { startFakeSlack } from "./fake-slack.ts";
 import { addressIn, checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, STUBS, waitForReport, type World } from "./world.ts";
 
 const SHARED = ["one report per run", "no fix pushed twice", "every dispatched run reached an outcome"];
 
-function scenario(spec: Omit<Scenario, "stubs" | "invariants"> & { asserts: string[] }): Scenario {
-  const { asserts, ...rest } = spec;
-  return { ...rest, invariants: [...asserts, ...SHARED], stubs: STUBS };
+function scenario(spec: Omit<Scenario, "stubs" | "invariants"> & { asserts: string[]; moreStubs?: Scenario["stubs"] }): Scenario {
+  const { asserts, moreStubs = [], ...rest } = spec;
+  return { ...rest, invariants: [...asserts, ...SHARED], stubs: [...STUBS, ...moreStubs] };
 }
 
 /** The checks for a run that ended the good way: one fix commit that makes the test pass, one model report. */
@@ -456,6 +457,55 @@ const approvalHoldDeny = scenario({
   },
 });
 
+const slackApprove = scenario({
+  name: "slack-approve",
+  title: "a held fix shows up in Slack with buttons; only a signed click by an approver decides it",
+  fault: "not a fault: the held fix of approval-unverified-approve, decided from Slack. Unsigned, forged and outsider clicks must change nothing",
+  moreStubs: [{ what: "slack", with: "local stand-in for chat.postMessage and chat.update; clicks signed with a test signing secret" }],
+  asserts: [
+    "the run gets one Slack thread: its failure, then the held card with Approve/Deny",
+    "an unsigned or wrongly signed click is refused (401) and an outsider's click decides nothing",
+    "an approver's click pushes exactly the held patch once, and the card then names who approved",
+  ],
+  async run(ctx) {
+    const slack = await startFakeSlack();
+    ctx.onCleanup(() => slack.close());
+    const world = await createWorld(ctx, "slack-approve", { env: slack.env });
+    world.model.setScript(withArgs("propose_fix", (args) => ({ ...args, verification: "unverified-macos" })));
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    const held = await waitForHold(world, address);
+    const card = await world.waitFor("the held card in Slack", () => slack.heldCards()[0]);
+    const root = slack.calls.find((c) => c.method === "chat.postMessage" && !c.body.thread_ts);
+    ctx.check("one thread: the failure first, the held card in it", root !== undefined && card.body.thread_ts === root.ts && String(root.body.text).includes("failed") && slack.calls.every((c) => c.body.channel === slack.channel), slack.calls.map((c) => `${c.method}:${c.body.thread_ts ?? "root"}`).join(" "));
+    const actions = (card.body.blocks as { type: string; elements?: { value?: string }[] }[]).find((b) => b.type === "actions");
+    const value = actions?.elements?.[0]?.value ?? "";
+    ctx.check("the card links the held report, which shows the diff", JSON.stringify(card.body.blocks).includes(`/issues/${world.run(address)?.issueNumber}|report with the diff`) && world.reportsFor(address)[0]?.body.includes("$1 + $2") === true);
+    ctx.check("the card's buttons name the run and the held patch", value.includes(address) && value.includes(held.approval!.patchSha256!.slice(0, 16)), value);
+
+    const unsigned = await slack.click(world.agent.url, { user: slack.approver, actionId: "radoub_approve", value, messageTs: card.ts!, sign: false });
+    const forged = await slack.click(world.agent.url, { user: slack.approver, actionId: "radoub_approve", value, messageTs: card.ts!, sign: "wrong" });
+    ctx.check("unsigned and wrongly signed clicks are refused", unsigned === 401 && forged === 401, `unsigned ${unsigned}, wrong signature ${forged}`);
+    const outsider = await slack.click(world.agent.url, { user: "U0OUTSIDER", actionId: "radoub_approve", value, messageTs: card.ts! });
+    await new Promise((done) => setTimeout(done, 2_000));
+    ctx.check("an outsider's signed click is taken by Slack's route but decides nothing", outsider === 200 && world.run(address)?.approval !== undefined && world.gh.remoteTip() === world.gh.failingSha, `HTTP ${outsider}`);
+
+    const approved = await slack.click(world.agent.url, { user: slack.approver, actionId: "radoub_approve", value, messageTs: card.ts! });
+    ctx.check("the approver's click is taken", approved === 200, `HTTP ${approved}`);
+    await waitForReport(world, address);
+    const run = world.run(address);
+    ctx.check("the fix was pushed once, after the click", run?.fixShas.length === 1 && world.fixCommits().length === 1 && world.gh.remoteFile("sum.sh").includes("$1 + $2"));
+    const update = await world.waitFor("the card to be settled", () => slack.calls.find((c) => c.method === "chat.update"));
+    ctx.check("the card now says who approved, and has no buttons", update.body.ts === card.ts && JSON.stringify(update.body.blocks).includes(`Approved by <@${slack.approver}>`) && !JSON.stringify(update.body.blocks).includes("radoub_approve"));
+    const reportPost = await world.waitFor("the report in the thread", () => slack.calls.find((c) => c.method === "chat.postMessage" && String(c.body.text).includes("Pushed")));
+    ctx.check("the report lands in the same thread", reportPost.body.thread_ts === root?.ts);
+    const replay = await slack.click(world.agent.url, { user: slack.approver, actionId: "radoub_approve", value, messageTs: card.ts! });
+    await new Promise((done) => setTimeout(done, 1_500));
+    ctx.check("a replayed click after the decision pushes nothing more", replay === 200 && world.fixCommits().length === 1);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
 /** A script that sends propose_fix, push_fix and write_report in one step, as a model may. */
 function allAtOnce(base: (request: ModelRequest) => Reply) {
   return (request: ModelRequest): Reply => {
@@ -519,13 +569,28 @@ const parallelProposePush = scenario({
 });
 
 /** Moves the run's last push back in time in the agent's state file, between two poll ticks. */
-function agePush(world: World, address: string, ms: number): void {
+/**
+ * Moves the run's push time back by `ms`, in the agent's state file. The agent may be writing the
+ * same file as the turn winds down, and its write would undo ours, so this checks that the change
+ * stuck and writes again if not.
+ */
+async function agePush(world: World, address: string, ms: number): Promise<void> {
   const path = join(world.stateDir, "state.json");
-  const state = JSON.parse(readFileSync(path, "utf8")) as { runs: Record<string, { lastPushAt?: string }> };
-  const run = state.runs[address];
-  if (!run?.lastPushAt) throw new Error(`no push recorded for ${address}`);
-  run.lastPushAt = new Date(Date.parse(run.lastPushAt) - ms).toISOString();
-  writeFileSync(path, JSON.stringify(state, null, 2));
+  const read = () => JSON.parse(readFileSync(path, "utf8")) as { runs: Record<string, { lastPushAt?: string }> };
+  const pushedAt = read().runs[address]?.lastPushAt;
+  if (!pushedAt) throw new Error(`no push recorded for ${address}`);
+  const aged = new Date(Date.parse(pushedAt) - ms).toISOString();
+  await world.waitFor(`the aged push time of ${address} to stick`, async () => {
+    const state = read();
+    if (state.runs[address]!.lastPushAt !== aged) {
+      state.runs[address]!.lastPushAt = aged;
+      writeFileSync(path, JSON.stringify(state, null, 2));
+      return false;
+    }
+    // Still there a second later: nothing in flight overwrote it.
+    await new Promise((done) => setTimeout(done, 1_000));
+    return read().runs[address]!.lastPushAt === aged;
+  });
 }
 
 const ciResultMissing = scenario({
@@ -546,7 +611,7 @@ const ciResultMissing = scenario({
     const fix = reported.fixShas[0]!;
 
     // Nothing happens on GitHub. Four hours pass (the default deadline is three).
-    agePush(world, address, 4 * 3_600_000);
+    await agePush(world, address, 4 * 3_600_000);
     await world.poll();
     await world.poll();
     const missing = await world.waitFor("the missing CI result to reach the ledger", () => (world.ledger().at(-1)?.code === "CI_RESULT_MISSING" ? world.ledger().at(-1) : undefined));
@@ -605,6 +670,7 @@ export const scenarios: Scenario[] = [
   duplicateDelivery,
   approvalHoldApprove,
   approvalHoldDeny,
+  slackApprove,
   ciResultMissing,
   tagPushReportOnly,
   parallelProposePush,
