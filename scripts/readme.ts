@@ -2,10 +2,10 @@
 // records/history.json.
 //   node --experimental-strip-types scripts/readme.ts          rewrite README.md
 //   node --experimental-strip-types scripts/readme.ts --check  exit 1 if README.md is out of date
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { evalSection, faultKitSection, incidentSection, ledgerSection, replaceSection, type FaultKitResults, type History } from "./tables.ts";
+import { evalSection, faultKitSection, incidentSection, ledgerSection, liveEvalSection, replaceSection, type EvalRecord, type FaultKitResults, type History } from "./tables.ts";
 
 const root = join(import.meta.dirname, "..");
 const readmePath = join(root, "README.md");
@@ -16,11 +16,15 @@ const ledger = existsSync(ledgerPath) ? readFileSync(ledgerPath, "utf8") : "";
 const results = existsSync(resultsPath) ? (JSON.parse(readFileSync(resultsPath, "utf8")) as FaultKitResults) : undefined;
 
 const history = JSON.parse(readFileSync(join(root, "records", "history.json"), "utf8")) as History;
+// The newest evaluation on real failures: records/eval-<date>.json.
+const evals = readdirSync(join(root, "records")).filter((f) => /^eval-.*\.json$/.test(f)).sort();
+const liveEval = evals.length ? (JSON.parse(readFileSync(join(root, "records", evals.at(-1)!), "utf8")) as EvalRecord) : undefined;
 
 const before = readFileSync(readmePath, "utf8");
 const sections: [string, string][] = [
   ["ledger", ledgerSection(ledger)],
   ["faultkit", faultKitSection(results)],
+  ["live-eval", liveEval ? liveEvalSection(liveEval) : "Not run yet. `records/eval-<date>.json` holds each evaluation once it exists."],
   ["eval", evalSection(history)],
   ["incident", incidentSection(history)],
 ];

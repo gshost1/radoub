@@ -116,3 +116,10 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   the patch as recorded, so a weakened test sent the same way is refused (fault kit:
   `parallel-propose-push`). And the model timeout was a total limit that also covered reading a
   streamed answer; it is now an idle limit (no headers, or no new bytes, for that long).
+- Evaluation on real failures (2026-11-27, `records/eval-2026-11-27.json`, README section): 18 past
+  failures from 5 repositories with a known later outcome, dry runs on `claude-sonnet-5-5` at
+  `0e56cf4`, graded by an independent agent against the owner's own later fix: 5 same-fix, 6
+  right-cause, 7 right-no-fix, 0 wrong. $1.76 in all ($9.00 without the cache), 91 % of input
+  from the prompt cache. Weak spots named by the grader: deflake patches where a flake call was
+  right (5), one of several failures fixed (2), macOS unverifiable, one overstated
+  `verified-locally` (instructions tightened in PR 16).

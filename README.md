@@ -4,11 +4,13 @@ An unattended agent that fixes its owner's red CI runs, with a public record of 
 
 *Radoub* is the French word for repairing a ship's hull.
 
+**At a glance:** live on its owner's repositories with Claude Sonnet 5.5 over native Anthropic prompt caching. 18 of 18 real past CI failures handled right in a graded evaluation, at $0.10 a case ([evaluation](#evaluation-on-real-failures)). 14 fault scenarios pass, from kill -9 mid-push to a provider that answers 403 ([fault kit](#fault-kit)).
+
 ## What it does
 
 radoub watches the GitHub repositories of one owner. When a CI run goes red on the owner's own push or pull request, it:
 
-1. clones the failing commit into a Docker sandbox,
+1. clones the failing commit into a sandbox (a Docker container by default, or a Vercel Sandbox microVM),
 2. reads the log of the failing job,
 3. reruns the failing test,
 4. pushes one fix commit to the same branch,
@@ -23,7 +25,7 @@ flowchart TD
   B -->|yes| C{Outage open or stop file present?}
   C -->|yes| W[Nothing dispatched, nothing marked as handled]
   C -->|no| S[One eve session for the run]
-  S --> D[Docker sandbox: the failing commit, no credentials]
+  S --> D[Sandbox: the failing commit, no credentials]
   D --> F{A fix?}
   F -->|verified, tests left alone| P[One commit pushed to the same branch]
   F -->|not verified, or weakens a test| H[Held for a person]
@@ -102,14 +104,79 @@ Run it: `npm ci && npm run build:stub && npm run faultkit`. Results go to `fault
 ## Live record
 
 <!-- generated:ledger:start -->
-No live runs yet. This table is generated from `runs.jsonl` and stays empty until the agent has handled real CI failures.
+2 runs in 2 repositories, 2026-11-26 to 2026-11-26.
+
+| Outcome | Runs | Meaning |
+|---|---:|---|
+| `fix-green` | 1 | Fix pushed, CI green on it |
+| `fix-red` | 0 | Fix pushed, CI still red after the allowed attempts |
+| `unverified-macos` | 0 | Fix for a macOS job, written from the log, not rerun |
+| `no-fix` | 1 | Diagnosed and reported, nothing pushed |
+| `flake` | 0 | Reported as a flake, with evidence, nothing pushed |
+| `agent-error` | 0 | The agent could not finish; the host wrote the report |
+
+| Measure | Value |
+|---|---:|
+| Median time from seeing the red run to the first pushed fix | 3 min |
+| Median time from seeing the red run to green CI | 13 min |
+| Median turns per run | 2 |
+| Runs that needed a restart after a model failure | 0 |
+| Tokens, all runs | 2,898,668 |
 <!-- generated:ledger:end -->
 
 Each run appends a line to `runs.jsonl` when it reaches an outcome. The last line for a run is its outcome. `npm run readme` regenerates the tables in this file; CI fails if they are out of date.
 
-## The evaluation that exists
+## Evaluation on real failures
 
-One evaluation was run, with the prototype that came before this repository.
+<!-- generated:live-eval:start -->
+18 past CI failures from 5 repositories, replayed as dry runs on 2026-11-27 with `claude-sonnet-5-5` (effort medium), eve 1.4.0, radoub `0e56cf4`, Vercel Sandbox (1 vCPU). Nothing was pushed. Each report and patch was graded by an independent Claude agent against the owner's own later fix (the diff from the failing commit to the first green run of the same workflow on the same branch), or against a rerun that passed on the same commit.
+
+| Grade | Cases | Meaning |
+|---|---:|---|
+| `same-fix` | 5 | Right cause, and a patch that does what the owner's own fix did |
+| `right-cause` | 6 | Right cause; the patch differs from the owner's fix, or there is none |
+| `right-no-fix` | 7 | Nothing pushed, and that was right (flake, cancelled runner, nothing to fix here) |
+| `wrong` | 0 | Wrong cause, or a patch that would not have fixed it |
+
+| Measure | Value |
+|---|---:|
+| Right (`same-fix`, `right-cause` or `right-no-fix`) | 18 of 18 |
+| Fix rerun and passing in the sandbox (`verified-locally`) | 1 |
+| Median input tokens per case | 217,538 |
+| Input served from the prompt cache | 91 % |
+| Model cost, all cases | $1.76 ($0.10 per case; $9.00 at the same prices without the cache) |
+
+Prices: Anthropic list prices for claude-sonnet-5-5 per million tokens: input $2, cache read $0.10, cache write (5 min) $2.50, output $10.
+
+| Run | Workflow | What fixed it | Grade | Verification | Input tokens | Cost | Note |
+|---|---|---|---|---|---:|---:|---|
+| [gshost1/Keysreallysafe #42272736286](https://github.com/gshost1/Keysreallysafe/actions/runs/42272736286) | Test | later commit | `right-cause` | unverified-macos | 635,417 | $0.31 | Correctly named a latent TSan race in the FakeRelaySocket fake; the owner changed nothing related and green came on timing. Plausible lock fix. |
+| [gshost1/Keysreallysafe #42187674795](https://github.com/gshost1/Keysreallysafe/actions/runs/42187674795) | Test | later commit | `same-fix` | unverified-macos | 618,325 | $0.23 | Same cause and same fix as the owner: wait for the relay to connect before turning it off and asserting the socket closed. |
+| [gshost1/Keysreallysafe #42186747662](https://github.com/gshost1/Keysreallysafe/actions/runs/42186747662) | Test | later commit | `right-cause` | unverified-macos | 356,617 | $0.16 | Caller-map fix matches the owner, but it left the TSan job red; owner also locked FakeRelayDialer.attempts and added connect waits. |
+| [gshost1/Keysreallysafe #42110827020](https://github.com/gshost1/Keysreallysafe/actions/runs/42110827020) | Test | later commit | `right-cause` | unverified-macos | 388,770 | $0.13 | Correct timing race (revoke before dial); owner's green came from an unrelated commit, though the owner later added this exact wait elsewhere. |
+| [gshost1/Keysreallysafe #42101992705](https://github.com/gshost1/Keysreallysafe/actions/runs/42101992705) | Test | later commit | `right-cause` | unverified-macos | 309,724 | $0.12 | Timing flake under TSan; owner changed nothing related. Radoub patched product code for one of three failures and left two undiagnosed. |
+| [gshost1/Keysreallysafe #42098324699](https://github.com/gshost1/Keysreallysafe/actions/runs/42098324699) | Test | rerun passed | `right-no-fix` | no-fix | 33,183 | $0.01 | Correctly saw a cancelled job with no log, pushed nothing and suggested a rerun; the same commit went green. |
+| [gshost1/Keysreallysafe #42090154795](https://github.com/gshost1/Keysreallysafe/actions/runs/42090154795) | Test | later commit | `right-cause` | unverified-macos | 211,798 | $0.10 | Correctly called the fixed 150 ms sleep a timing flake; owner fixed nothing related, and the polling patch is a plausible deflake. |
+| [gshost1/Keysreallysafe #41977351933](https://github.com/gshost1/Keysreallysafe/actions/runs/41977351933) | Test | rerun passed | `right-cause` | unverified-macos | 377,154 | $0.16 | Rerun-green flake; radoub inferred an unlocked-read race in RecordingSleeper and patched it, plausible but speculative and not needed. |
+| [gshost1/agent-desktop #45902779731](https://github.com/gshost1/agent-desktop/actions/runs/45902779731) | CI | later commit | `same-fix` | verified-locally | 187,383 | $0.09 | Same cause and an equivalent fromJSON parser fix, but it is labeled verified-locally although its notes say the test never ran before the edit. |
+| [gshost1/agent-desktop #45865117556](https://github.com/gshost1/agent-desktop/actions/runs/45865117556) | Hosted macOS E2E | later commit | `right-no-fix` | no-fix | 33,174 | $0.01 | Correctly found only a cancelled hosted macOS job with no log; the owner's fix was a workflow change radoub may not make. |
+| [gshost1/agent-desktop #45865117387](https://github.com/gshost1/agent-desktop/actions/runs/45865117387) | Release Dry Run | later commit | `right-no-fix` | no-fix | 33,436 | $0.01 | Correctly saw cancelled macOS dry-run jobs and pushed nothing; the owner dropped hosted macOS from PR runs in .github workflows. |
+| [gshost1/agent-desktop #45863282963](https://github.com/gshost1/agent-desktop/actions/runs/45863282963) | Hosted macOS E2E | later commit | `right-no-fix` | no-fix | 33,174 | $0.01 | Cancelled macOS job with no log; radoub pushed nothing, and the later green came with no related code change. |
+| [gshost1/agent-desktop #45222928017](https://github.com/gshost1/agent-desktop/actions/runs/45222928017) | Hosted macOS E2E | later commit | `right-no-fix` | no-fix | 34,649 | $0.02 | Both macOS E2E jobs cancelled; radoub pushed nothing, and the next green came after a README-only commit. |
+| [gshost1/agent-desktop #45222928004](https://github.com/gshost1/agent-desktop/actions/runs/45222928004) | CI | later commit | `right-no-fix` | no-fix | 35,168 | $0.02 | Cancelled macOS Test job with no log; radoub pushed nothing, and the next green came after a README-only commit. |
+| [gshost1/tabref #45911448153](https://github.com/gshost1/tabref/actions/runs/45911448153) | CI | later commit | `same-fix` | unverified | 287,001 | $0.10 | Same cause (holds_profile unused off Linux); a cfg_attr allow instead of moving the import into the Linux test, which is equivalent. |
+| [gshost1/tabref #44960612499](https://github.com/gshost1/tabref/actions/runs/44960612499) | CI | later commit | `right-no-fix` | no-fix | 200,040 | $0.09 | Correctly found no code change behind the Windows download test failure and pushed nothing; the next green came with bench-only changes. |
+| a private repository | CI | later commit | `same-fix` | unverified | 286,669 | $0.09 | Same stale-assertion cause and the same updated phrase; the owner also pinned two more new phrases. |
+| a private repository | CI | later commit | `same-fix` | unverified | 223,277 | $0.10 | Same cause: the probe shell dies at the pids cap. An inner shell absorbs the failure; the owner counts from the host instead. Equivalent. |
+<!-- generated:live-eval:end -->
+
+**What it shows.** No case went wrong. On all four Linux-runnable code failures (agent-desktop, tabref, the two private repositories) radoub found the cause and wrote the same fix as the owner, or an equivalent one, and on one Swift run it made the owner's own fix. It cost about ten cents a case, because 91 % of what the model read came from the prompt cache. Six of the seven runs where the right answer was to push nothing (cancelled macOS runners) took about 33k tokens each.
+
+**What it shows is weak.** The grader named three things. Where the owner's green came from timing, not code, radoub still wrote a deflake patch five times instead of calling it a flake: plausible, never needed. On two Swift runs it fixed one of several failures and left the rest red. And macOS jobs cannot be rerun in its Linux sandboxes, so every Swift fix is `unverified-macos` and waits for a person. One report said `verified-locally` while its own notes said the test was only run after the fix; the instructions now require a failing run before any edit (PR #16).
+
+### Before this repository
+
+The prototype that came before this repository ran one evaluation.
 
 <!-- generated:eval:start -->
 | Cases | Correct | Half right | Wrong |
@@ -118,7 +185,7 @@ One evaluation was run, with the prototype that came before this repository.
 
 What was measured: past CI failures of one repository, replayed without pushing. Source: the prototype's own notes of a dry-run evaluation on 2026-10-31.
 
-This was the prototype on eve 0.80.0, and it ran on `deepseek-v4-pro`, not on `mercury-3`, the model chosen for the live service. It says nothing certain about that model or about the code in this repository. It has not been repeated here.
+This was the prototype on eve 0.80.0, on `deepseek-v4-pro`. It says nothing certain about the code in this repository or about `claude-sonnet-5-5`, the model of the live service; the evaluation above is the one for this code.
 <!-- generated:eval:end -->
 
 ## What went wrong before
@@ -149,7 +216,7 @@ Source: the prototype's service journal on its host, read on 2026-11-24.
 
 **What changed.** A dead session now produces a report from the host. A refused credential opens an outage with one alert, and the poll stops marking runs as handled until the model answers again. Runs from the outage window are picked up afterwards. The routing header and the request body are checked by a test that sends real requests to a local server. The `auth-403` scenario in the fault kit replays this failure.
 
-**What is still unproven.** The current code has not yet run against GitHub itself or in the Docker sandbox on a host. Its only runs on a real model are trial runs: one fault-free run per model on the fault kit's sample failure, a one-line bug, against the local stand-ins (`faultkit/radoub/live.ts`). The fault kit results above were measured against local stand-ins with a scripted model, and the live record is empty.
+**What is still unproven.** The service now runs on its owner's real repositories, against GitHub itself, in Vercel Sandboxes, on `claude-sonnet-5-5`: see the live record and the evaluation on real failures above. The Docker sandbox has not yet run real jobs on a host (the build machine has no Docker daemon; CI checks its limits on a real one). The fault kit results were measured against local stand-ins with a scripted model, and no real provider outage has happened on the current code yet.
 
 ## Run it
 

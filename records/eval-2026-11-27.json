@@ -1,0 +1,306 @@
+{
+  "date": "2026-11-27",
+  "model": "claude-sonnet-5-5",
+  "reasoning": "medium",
+  "eve": "1.4.0",
+  "radoub": "0e56cf4",
+  "sandbox": "Vercel Sandbox (1 vCPU)",
+  "grader": "Each report and patch was graded by an independent Claude agent against the owner's own later fix (the diff from the failing commit to the first green run of the same workflow on the same branch), or against a rerun that passed on the same commit.",
+  "prices": {
+    "input": 2,
+    "cacheRead": 0.1,
+    "cacheWrite": 2.5,
+    "output": 10,
+    "source": "Anthropic list prices for claude-sonnet-5-5 per million tokens: input $2, cache read $0.10, cache write (5 min) $2.50, output $10"
+  },
+  "cases": [
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42272736286,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-cause",
+      "verification": "unverified-macos",
+      "tokens": {
+        "input": 635417,
+        "output": 3444,
+        "cacheRead": 548459,
+        "cacheWrite": 86934
+      },
+      "note": "Correctly named a latent TSan race in the FakeRelaySocket fake; the owner changed nothing related and green came on timing. Plausible lock fix."
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42187674795,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "same-fix",
+      "verification": "unverified-macos",
+      "tokens": {
+        "input": 618325,
+        "output": 3678,
+        "cacheRead": 564015,
+        "cacheWrite": 54280
+      },
+      "note": "Same cause and same fix as the owner: wait for the relay to connect before turning it off and asserting the socket closed."
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42186747662,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-cause",
+      "verification": "unverified-macos",
+      "tokens": {
+        "input": 356617,
+        "output": 3155,
+        "cacheRead": 318999,
+        "cacheWrite": 37598
+      },
+      "note": "Caller-map fix matches the owner, but it left the TSan job red; owner also locked FakeRelayDialer.attempts and added connect waits."
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42110827020,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-cause",
+      "verification": "unverified-macos",
+      "tokens": {
+        "input": 388770,
+        "output": 3513,
+        "cacheRead": 364282,
+        "cacheWrite": 24458
+      },
+      "note": "Correct timing race (revoke before dial); owner's green came from an unrelated commit, though the owner later added this exact wait elsewhere."
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42101992705,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-cause",
+      "verification": "unverified-macos",
+      "tokens": {
+        "input": 309724,
+        "output": 3316,
+        "cacheRead": 286582,
+        "cacheWrite": 23118
+      },
+      "note": "Timing flake under TSan; owner changed nothing related. Radoub patched product code for one of three failures and left two undiagnosed."
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42098324699,
+      "workflow": "Test",
+      "truth": "rerun-green",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 33183,
+        "output": 680,
+        "cacheRead": 31529,
+        "cacheWrite": 1646
+      },
+      "note": "Correctly saw a cancelled job with no log, pushed nothing and suggested a rerun; the same commit went green."
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42090154795,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-cause",
+      "verification": "unverified-macos",
+      "tokens": {
+        "input": 211798,
+        "output": 2594,
+        "cacheRead": 190725,
+        "cacheWrite": 21055
+      },
+      "note": "Correctly called the fixed 150 ms sleep a timing flake; owner fixed nothing related, and the polling patch is a plausible deflake."
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 41977351933,
+      "workflow": "Test",
+      "truth": "rerun-green",
+      "grade": "right-cause",
+      "verification": "unverified-macos",
+      "tokens": {
+        "input": 377154,
+        "output": 4651,
+        "cacheRead": 344958,
+        "cacheWrite": 32172
+      },
+      "note": "Rerun-green flake; radoub inferred an unlocked-read race in RecordingSleeper and patched it, plausible but speculative and not needed."
+    },
+    {
+      "repo": "gshost1/agent-desktop",
+      "public": true,
+      "runId": 45902779731,
+      "workflow": "CI",
+      "truth": "fixed-by-commit",
+      "grade": "same-fix",
+      "verification": "verified-locally",
+      "tokens": {
+        "input": 187383,
+        "output": 3429,
+        "cacheRead": 172128,
+        "cacheWrite": 15235
+      },
+      "note": "Same cause and an equivalent fromJSON parser fix, but it is labeled verified-locally although its notes say the test never ran before the edit."
+    },
+    {
+      "repo": "gshost1/agent-desktop",
+      "public": true,
+      "runId": 45865117556,
+      "workflow": "Hosted macOS E2E",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 33174,
+        "output": 565,
+        "cacheRead": 31564,
+        "cacheWrite": 1602
+      },
+      "note": "Correctly found only a cancelled hosted macOS job with no log; the owner's fix was a workflow change radoub may not make."
+    },
+    {
+      "repo": "gshost1/agent-desktop",
+      "public": true,
+      "runId": 45865117387,
+      "workflow": "Release Dry Run",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 33436,
+        "output": 649,
+        "cacheRead": 31696,
+        "cacheWrite": 1732
+      },
+      "note": "Correctly saw cancelled macOS dry-run jobs and pushed nothing; the owner dropped hosted macOS from PR runs in .github workflows."
+    },
+    {
+      "repo": "gshost1/agent-desktop",
+      "public": true,
+      "runId": 45863282963,
+      "workflow": "Hosted macOS E2E",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 33174,
+        "output": 553,
+        "cacheRead": 31573,
+        "cacheWrite": 1593
+      },
+      "note": "Cancelled macOS job with no log; radoub pushed nothing, and the later green came with no related code change."
+    },
+    {
+      "repo": "gshost1/agent-desktop",
+      "public": true,
+      "runId": 45222928017,
+      "workflow": "Hosted macOS E2E",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 34649,
+        "output": 682,
+        "cacheRead": 32287,
+        "cacheWrite": 2354
+      },
+      "note": "Both macOS E2E jobs cancelled; radoub pushed nothing, and the next green came after a README-only commit."
+    },
+    {
+      "repo": "gshost1/agent-desktop",
+      "public": true,
+      "runId": 45222928004,
+      "workflow": "CI",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 35168,
+        "output": 738,
+        "cacheRead": 32539,
+        "cacheWrite": 2621
+      },
+      "note": "Cancelled macOS Test job with no log; radoub pushed nothing, and the next green came after a README-only commit."
+    },
+    {
+      "repo": "gshost1/tabref",
+      "public": true,
+      "runId": 45911448153,
+      "workflow": "CI",
+      "truth": "fixed-by-commit",
+      "grade": "same-fix",
+      "verification": "unverified",
+      "tokens": {
+        "input": 287001,
+        "output": 3287,
+        "cacheRead": 272782,
+        "cacheWrite": 14189
+      },
+      "note": "Same cause (holds_profile unused off Linux); a cfg_attr allow instead of moving the import into the Linux test, which is equivalent."
+    },
+    {
+      "repo": "gshost1/tabref",
+      "public": true,
+      "runId": 44960612499,
+      "workflow": "CI",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 200040,
+        "output": 2578,
+        "cacheRead": 181564,
+        "cacheWrite": 18456
+      },
+      "note": "Correctly found no code change behind the Windows download test failure and pushed nothing; the next green came with bench-only changes."
+    },
+    {
+      "repo": "gshost1/etiage",
+      "public": false,
+      "runId": 45334874700,
+      "workflow": "CI",
+      "truth": "fixed-by-commit",
+      "grade": "same-fix",
+      "verification": "unverified",
+      "tokens": {
+        "input": 286669,
+        "output": 2632,
+        "cacheRead": 271500,
+        "cacheWrite": 15141
+      },
+      "note": "Same stale-assertion cause and the same updated phrase; the owner also pinned two more new phrases."
+    },
+    {
+      "repo": "gshost1/radoub",
+      "public": false,
+      "runId": 45519102596,
+      "workflow": "CI",
+      "truth": "fixed-by-commit",
+      "grade": "same-fix",
+      "verification": "unverified",
+      "tokens": {
+        "input": 223277,
+        "output": 3101,
+        "cacheRead": 204371,
+        "cacheWrite": 18886
+      },
+      "note": "Same cause: the probe shell dies at the pids cap. An inner shell absorbs the failure; the owner counts from the host instead. Equivalent."
+    }
+  ]
+}
