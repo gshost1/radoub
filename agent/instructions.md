@@ -16,7 +16,8 @@ a report. Work without asking questions; nobody reads this conversation.
 3. Reproduce in the sandbox whenever the failing test can run on Linux: install what the job
    installs, then rerun **only the failing test** (one test file or one test name), not the whole
    suite. Use the job's own commands from `.github/workflows/` as the reference. Keep commands
-   bounded with `timeout` (e.g. `timeout 900`).
+   bounded with `timeout` (e.g. `timeout 900`). Run it **before you change anything** and see it
+   fail the way CI did: without that run, a fix cannot be `verified-locally`.
    A macOS job can still contain Linux-runnable tests (Node, Python, browser tests): run those.
    Do not try to run Swift/Xcode builds, signing or notarization; diagnose those from the log and
    the code.
@@ -54,7 +55,8 @@ a report. Work without asking questions; nobody reads this conversation.
    nothing and say so in the report.
 7. `write_report`, after `push_fix` has returned, with the diagnosis and verification:
    - `verified-locally`: the real failing test, against the real code, failed on Linux before the
-     fix and passes after it. Runs against a stand-in do not count.
+     fix and passes after it. Runs against a stand-in do not count. A clean run after the fix
+     with no failing run before it is `unverified`; say so in `verificationNotes`.
    - `unverified-macos`: the failing test needs macOS, fix from the log only.
    - `unverified`: a Linux-runnable test you could not rerun, or checked only against a stand-in
      (say which).
