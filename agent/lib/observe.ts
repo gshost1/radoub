@@ -53,13 +53,18 @@ export function observedFetch(sessionId: string, timeoutMs: number, inner: typeo
     };
     const signal = init?.signal ? AbortSignal.any([init.signal, stall.signal]) : stall.signal;
     // The caller giving up ends the watch too.
-    init?.signal?.addEventListener("abort", () => clearTimeout(timer), { once: true });
+    const stop = () => clearTimeout(timer);
+    init?.signal?.addEventListener("abort", stop, { once: true });
+    const done = () => {
+      clearTimeout(timer);
+      init?.signal?.removeEventListener("abort", stop);
+    };
     arm();
     let response: Response;
     try {
       response = await inner(input, { ...init, signal });
     } catch (error) {
-      clearTimeout(timer);
+      done();
       recordSeen(sessionId, { detail: String((error as Error)?.message ?? error).slice(0, 300), at: Date.now() });
       throw error;
     }
@@ -75,23 +80,27 @@ export function observedFetch(sessionId: string, timeoutMs: number, inner: typeo
       recordSeen(sessionId, { status: response.status, at: Date.now() });
     }
     if (!response.body) {
-      clearTimeout(timer);
+      done();
       return response;
     }
     // From here every chunk of the body restarts the clock.
     phase = "no new data in the answer";
     arm();
-    const watched = response.body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform(chunk, controller) {
-          arm();
-          controller.enqueue(chunk);
-        },
-        flush() {
-          clearTimeout(timer);
-        },
-      }),
-    );
+    // A reader that stops early, or a body that breaks, ends the watch too (`cancel`, which Node's
+    // streams call but the DOM typings do not list): no stall is recorded over the status seen.
+    const watcher: Transformer<Uint8Array, Uint8Array> & { cancel: () => void } = {
+      transform(chunk, controller) {
+        arm();
+        controller.enqueue(chunk);
+      },
+      flush() {
+        done();
+      },
+      cancel() {
+        done();
+      },
+    };
+    const watched = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(watcher));
     return new Response(watched, { status: response.status, statusText: response.statusText, headers: response.headers });
   };
 }

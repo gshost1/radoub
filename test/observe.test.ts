@@ -58,3 +58,12 @@ test("an answer whose body never starts is aborted, and so is one that never sen
   await assert.rejects(observedFetch("obs_silent", 300)(`${url}/silent`));
   assert.match(lastSeen("obs_silent")?.detail ?? "", /aborted/i);
 });
+
+test("a reader that stops early ends the watch: no stall is recorded over the status seen", async () => {
+  const res = await observedFetch("obs_cancel", 200)(`${url}/stall`);
+  const reader = res.body!.getReader();
+  await reader.read();
+  await reader.cancel();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(lastSeen("obs_cancel")?.status, 200, "the 200 stays; no 'no new data' record after the reader left");
+});

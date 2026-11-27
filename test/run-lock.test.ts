@@ -46,4 +46,8 @@ test("a report waits for a push sent in the same step, and only for that", async
   assert.equal(pushPending({ proposal, approval: { interactionId: "i", at: at(1) } }, now), false, "waiting for a person is the report's own refusal");
   assert.equal(pushPending({ proposal: { ...proposal, at: at(200) } }, now), false, "an old proposal nobody pushed does not hold the report");
   assert.equal(pushPending({}, now), false);
+  const held = { ...proposal, reasons: ["test.sh: 1 checking line removed"] };
+  assert.equal(pushPending({ proposal: held }, now), false, "a held patch nobody approved pushes nothing now: the report need not wait");
+  assert.equal(pushPending({ proposal: held, approvedSha256: "x" }, now), true, "once approved, its push is on its way");
+  assert.equal(pushPending({ proposal: held, dryRun: true }, now), true, "a dry run saves even a held patch");
 });

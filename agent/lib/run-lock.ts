@@ -43,9 +43,11 @@ export function markProposing(address: string): () => void {
  * the tool itself, so a write_report sent in the same step would otherwise get the lock first and
  * describe a push that has not happened.
  */
-export function pushPending(run: Pick<RunRecord, "proposal" | "approval" | "pushTriedAt">, now = Date.now()): boolean {
+export function pushPending(run: Pick<RunRecord, "proposal" | "approval" | "pushTriedAt" | "dryRun" | "approvedSha256">, now = Date.now()): boolean {
   const p = run.proposal;
   if (!p || run.approval) return false;
+  // A held patch nobody approved yet: the push waits for a person or refuses, it pushes nothing now.
+  if (!run.dryRun && p.reasons.length > 0 && run.approvedSha256 !== p.patchSha256) return false;
   if (run.pushTriedAt && run.pushTriedAt >= p.at) return false;
   return now - Date.parse(p.at) < 120_000;
 }
