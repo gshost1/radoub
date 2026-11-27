@@ -14,7 +14,7 @@ radoub watches the GitHub repositories of one owner. When a CI run goes red on t
 2. reads the log of the failing job,
 3. reruns the failing test,
 4. pushes one fix commit to the same branch,
-5. writes a report as an issue in a private report repository, and, if Slack is set up, a thread in one channel, where a held fix gets **Approve** / **Deny** buttons.
+5. writes a report as an issue in a private report repository, and, if set up, keeps the run as a thread in Slack (where a held fix gets **Approve** / **Deny** buttons) and on the team's Vercel Board (labelled with where the run is).
 
 Nobody watches it work. So the part that matters is what happens when it cannot do its job: the model provider is down, the process is killed, the same event arrives twice. Every run must end in exactly one report, and no fix may be pushed twice. The [fault kit](#fault-kit) tests that, and its results are below.
 

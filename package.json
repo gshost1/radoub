@@ -25,6 +25,7 @@
     "@ai-sdk/anthropic": "4.0.104",
     "@ai-sdk/gateway": "4.0.145",
     "@ai-sdk/openai-compatible": "3.0.92",
+    "@vercel/board": "0.56.1",
     "ai": "7.0.172",
     "eve": "1.4.0",
     "zod": "4.6.7"

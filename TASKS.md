@@ -61,6 +61,13 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [x] Unit tests, doctor check, fault-kit scenario `slack-approve` (signed, unsigned, forged and outsider clicks)
 - [ ] Live: approvers and channel id set after `/radoub whoami`; first real held fix decided from Slack
 
+## K. Vercel Board
+- [x] `@vercel/board` 0.56.1: one thread per run in a channel of the team's board, as "radoub", labels for state and CI
+- [x] One notifier (`notify.ts`) feeds Slack and Board the same events; a run's thread opens when it is dispatched
+- [x] Model text can't link, mention or format on the board; posts are idempotent; a failing board never reaches the run
+- [x] Unit tests against the SDK's in-memory board; doctor check (read-only)
+- [ ] Live: `RADOUB_BOARD_CHANNEL=radoub` on the General board
+
 ## Found
 
 - eve 1.4.0 needs `ai` `^7.0.172`, published Nov 13. No release that satisfies it is two weeks old

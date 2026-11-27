@@ -5,7 +5,7 @@ import { settleOutcome } from "../lib/ledger.ts";
 import { addCiLine } from "../lib/reports.ts";
 import { getRunFor } from "../lib/state.ts";
 import { inRunOrder } from "../lib/run-lock.ts";
-import { ciText, postToRun } from "../lib/slack.ts";
+import { notifyRun } from "../lib/notify.ts";
 
 export default defineTool({
   description:
@@ -26,7 +26,7 @@ export default defineTool({
       const line = `- \`${commit.slice(0, 7)}\`: ${conclusion === "success" ? "green" : "red"}${ci.url ? ` (${ci.url})` : ""}`;
       const issue = await addCiLine(address, line, conclusion === "success" ? "fix-green" : "fix-red", conclusion === "success");
       await settleOutcome(address);
-      if (issue) void postToRun(address, (r) => ({ text: ciText(r, commit, conclusion, ci.url) }));
+      if (issue) notifyRun(address, { kind: "ci", sha: commit, conclusion, ...(ci.url ? { url: ci.url } : {}) });
       return { issue: issue ?? undefined, conclusion };
     });
   },

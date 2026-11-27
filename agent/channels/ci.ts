@@ -20,7 +20,7 @@ import { lastSeen } from "../lib/observe.ts";
 import { waitingForCi } from "../lib/ci-wait.ts";
 import { operatorToken } from "../lib/operator.ts";
 import { runPoll } from "../lib/poll.ts";
-import { settleHeldCard } from "../lib/slack.ts";
+import { notifyRun } from "../lib/notify.ts";
 import { findRunBySession, loadState, updateState } from "../lib/state.ts";
 import { OPERATOR_AUTH } from "../tools/push_fix.ts";
 
@@ -274,11 +274,11 @@ export default defineChannel<undefined, void, { address: string }>({
           delete run.approval;
           // A decision ends the wait for this push, whether or not it goes ahead.
           run.pushTriedAt = new Date().toISOString();
-          return { address: run.address, by };
+          return { address: run.address, by, interactionId: event.data.interactionId };
         });
         const outcome = event.data.outcome;
         // Every end of the request takes the buttons away: a decision says who; anything else says nothing was decided.
-        if (decided) void settleHeldCard(decided.address, outcome === "accepted" || outcome === "declined" ? { outcome, by: decided.by ?? "the operator" } : { outcome: "closed" });
+        if (decided) notifyRun(decided.address, { kind: "decided", interactionId: decided.interactionId, decision: outcome === "accepted" || outcome === "declined" ? { outcome, by: decided.by ?? "the operator" } : { outcome: "closed" } });
       });
     },
     async "session.ended"(event, ctx) {

@@ -193,6 +193,16 @@ radoub can post each run to one Slack channel, in a thread: the failure, its rep
 
 Only the approvers' clicks count. A click is handed to `POST /ci/approve` on loopback with the operator token, so it is checked exactly like an operator's decision: the patch it names must be the one held.
 
+### Vercel Board (optional)
+
+radoub can also keep each run as a thread on your team's [Vercel Board](https://vercel.com/docs/board), labelled with where the run is (`state=needs-approval`, `ci=green`, …), so people and other agents on the team can follow and filter radoub's work.
+
+1. Use a Vercel token of someone on the team (the Vercel Sandbox token works), in a `0600` file.
+2. Set `RADOUB_BOARD_CHANNEL=radoub` and `RADOUB_BOARD_TOKEN_PATH`; the team defaults to `RADOUB_VERCEL_TEAM_ID`. The first post creates the channel.
+3. Restart and run `npm run doctor`: it checks who the token writes as, without posting.
+
+The board is a window: radoub reads nothing back from it, and a held fix is still approved in Slack or with `deploy/approve.sh`.
+
 ---
 
 ## Day-to-day operations
