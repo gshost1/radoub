@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import { appId, appPrivateKey, appSlug, botIdentity, github, owner, reportRepo, USER_AGENT } from "../agent/lib/config.ts";
 import { parseModelConfig, requestHeaders, userAgent } from "../agent/lib/model.ts";
 import { sandboxLimits } from "../agent/lib/sandbox-limits.ts";
+import { boardConfig, boardHandle, type BoardConfig } from "../agent/lib/board.ts";
 import { slackConfig, slackSigningSecret } from "../agent/lib/slack.ts";
 import { parseVercelSandboxConfig, resolveSandboxKind } from "../agent/lib/sandbox-vercel.ts";
 
@@ -176,6 +177,31 @@ export async function checkSlack(env: Env, http: typeof fetch = fetch): Promise<
   }
 }
 
+/**
+ * Checks the optional Vercel Board setup: the settings, and that the token reaches the team's board
+ * (who it acts as, read-only). Posts nothing. Exported for tests, which pass their own handle.
+ */
+export async function checkBoard(env: Env, open: (cfg: BoardConfig) => { me(): Promise<unknown> } = boardHandle): Promise<Check> {
+  let cfg;
+  try {
+    cfg = boardConfig(env, (p) => readFileSync(p, "utf8"));
+  } catch (error) {
+    return { level: "FAIL", detail: (error as Error).message };
+  }
+  if (!cfg) return { level: "PASS", detail: "off (RADOUB_BOARD_CHANNEL not set)" };
+  try {
+    cfg.token();
+  } catch (error) {
+    return { level: "FAIL", detail: `RADOUB_BOARD_TOKEN_PATH unreadable: ${(error as Error).message}` };
+  }
+  try {
+    const me = (await open(cfg).me()) as { handle?: string; actor?: { handle?: string } };
+    return { level: "PASS", detail: `board${cfg.name ? ` "${cfg.name}"` : ""} of team ${cfg.team}, channel ${cfg.channel}, writing as ${me.actor?.handle ?? me.handle ?? "?"}` };
+  } catch (error) {
+    return { level: "FAIL", detail: `the board refused or did not answer: ${(error as Error).message.slice(0, 200)}` };
+  }
+}
+
 async function runDoctor(env: Env): Promise<number> {
   let passed = 0;
   let warned = 0;
@@ -230,6 +256,7 @@ async function runDoctor(env: Env): Promise<number> {
   checkKeyMode("key:vercel", "RADOUB_VERCEL_TOKEN_PATH", env.RADOUB_VERCEL_TOKEN_PATH);
   checkKeyMode("key:slack-bot", "RADOUB_SLACK_BOT_TOKEN_PATH", env.RADOUB_SLACK_BOT_TOKEN_PATH);
   checkKeyMode("key:slack-signing", "RADOUB_SLACK_SIGNING_SECRET_PATH", env.RADOUB_SLACK_SIGNING_SECRET_PATH);
+  checkKeyMode("key:board", "RADOUB_BOARD_TOKEN_PATH", env.RADOUB_BOARD_TOKEN_PATH);
 
   // 3. GitHub App auth, permissions & installed repos
   if (ghAppId && ghAppSlug && ghReportRepo && env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH?.trim() && existsSync(env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH.trim())) {
@@ -345,7 +372,11 @@ async function runDoctor(env: Env): Promise<number> {
   const slackCheck = await checkSlack(env);
   report(slackCheck.level, "slack", slackCheck.detail);
 
-  // 7. Build output
+  // 7. Vercel Board (optional)
+  const boardCheck = await checkBoard(env);
+  report(boardCheck.level, "board", boardCheck.detail);
+
+  // 8. Build output
   const built = existsSync(resolve(".output", "server"));
   if (built) report("PASS", "build", ".output/server exists (remember RADOUB_SANDBOX must match build time and run time)");
   else report("WARN", "build", ".output/server not found; run `npm run build` (Docker) or `npm run build:vercel` (Vercel)");

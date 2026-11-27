@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 
 import { github, reportRepo } from "./config.ts";
 import type { Outage } from "./outage.ts";
+import type { RunEvent } from "./notify.ts";
+import { serial } from "./serial.ts";
 import { loadState, updateState, type RunRecord } from "./state.ts";
 
 type Env = Record<string, string | undefined>;
@@ -222,18 +224,9 @@ export function statusText(now = new Date()): string {
 
 // --- Posting -------------------------------------------------------------------------------------
 
-const CHAINS = Symbol.for("radoub.slack.chains");
-const shared = globalThis as unknown as Record<symbol, Map<string, Promise<unknown>> | undefined>;
-
 /** One post at a time per run, so the first one makes the thread and the rest land in it. */
 function inOrder(key: string, work: () => Promise<void>): Promise<void> {
-  const chains = (shared[CHAINS] ??= new Map());
-  const next = (chains.get(key) ?? Promise.resolve()).then(work).catch((error: unknown) => console.error("slack post failed", key, (error as Error).message));
-  chains.set(key, next);
-  void next.finally(() => {
-    if (chains.get(key) === next) chains.delete(key);
-  });
-  return next;
+  return serial(`slack:${key}`, "slack post", work);
 }
 
 export type Message = { text: string; blocks?: Block[] };
@@ -242,13 +235,13 @@ export type Message = { text: string; blocks?: Block[] };
  * Posts in the run's thread, making the thread first. Live runs only. Never throws: the message is
  * built inside the guard, from the run as it is when the post goes out.
  */
-export function postToRun(address: string, build: (run: RunRecord) => Message, opts: { held?: boolean; fetchImpl?: typeof fetch } = {}): Promise<void> {
+export function postToRun(address: string, build: ((run: RunRecord) => Message) | null, opts: { held?: boolean; fetchImpl?: typeof fetch } = {}): Promise<void> {
   const cfg = configOrNull();
   if (!cfg) return Promise.resolve();
   return inOrder(address, async () => {
     const run = loadState().runs[address];
     if (!run || run.dryRun) return;
-    const message = build(run);
+    const message = build?.(run);
     let thread = run.slack?.channel === cfg.channel ? run.slack.ts : undefined;
     if (!thread) {
       const root = await slackApi(cfg, "chat.postMessage", { channel: cfg.channel, text: rootText(run), unfurl_links: false }, opts.fetchImpl);
@@ -259,6 +252,8 @@ export function postToRun(address: string, build: (run: RunRecord) => Message, o
         if (r) r.slack = { channel: cfg.channel, ts: made };
       });
     }
+    // Only the thread: the run was picked up.
+    if (!message) return;
     // A newer held card replaces an older one: the old one loses its buttons first.
     if (opts.held && run.slack?.heldTs && run.slack.channel === cfg.channel) await closeCard(cfg, run.slack, { outcome: "closed" }, opts.fetchImpl);
     const posted = await slackApi(cfg, "chat.postMessage", { channel: cfg.channel, thread_ts: thread, unfurl_links: false, ...message }, opts.fetchImpl);
@@ -356,4 +351,24 @@ export async function decideFromSlack(
   if (response.status === 404) return { ok: false, message: "Nothing is held for that run any more (already decided, or the run ended)." };
   if (response.status === 409) return { ok: false, message: `Not taken: ${why || "the held patch changed"}. Look at the newest card for this run.` };
   return { ok: false, message: `Not taken (HTTP ${response.status}${why ? `: ${why}` : ""}).` };
+}
+
+/** A run's notice, as Slack shows it. Never throws. */
+export function slackRunEvent(address: string, event: RunEvent, fetchImpl?: typeof fetch): Promise<void> {
+  switch (event.kind) {
+    case "started":
+      return postToRun(address, null, { fetchImpl });
+    case "report":
+      return postToRun(address, (r) => reportBlocks(r, event.summary), { fetchImpl });
+    case "held":
+      return postToRun(address, (r) => heldBlocks(r), { held: true, fetchImpl });
+    case "decided":
+      return settleHeldCard(address, event.decision, fetchImpl);
+    case "ci":
+      return postToRun(address, (r) => ({ text: ciText(r, event.sha, event.conclusion, event.url) }), { fetchImpl });
+    case "ci-missing":
+      return postToRun(address, (r) => ({ text: ciMissingText(r, event.sha, event.message) }), { fetchImpl });
+    case "error":
+      return postToRun(address, (r) => ({ text: errorText(r, event.code) }), { fetchImpl });
+  }
 }

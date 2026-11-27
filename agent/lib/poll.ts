@@ -7,6 +7,7 @@ import { appInstallations, installationTokenById, raw } from "./github.ts";
 import { accept, consider, forget, releaseFollowup, restoreRequeue, takePendingNudges, takeRequeues, type Candidate, type Dispatch } from "./intake.ts";
 import { ciVerdict, LOOKUP_AFTER_MS, markCiMissing, waitingForCi } from "./ci-wait.ts";
 import { applyWatchdog, flush, killSwitchOn } from "./lifecycle.ts";
+import { notifyRun } from "./notify.ts";
 import { pollFinished, pollPlan, probeSent, type PollPlan } from "./outage.ts";
 import { loadState, updateState } from "./state.ts";
 
@@ -237,7 +238,9 @@ async function tick(send: Send): Promise<PollSummary> {
           const item = await accept(candidate);
           if ("ignored" in item) continue;
           console.log(plan.mode === "probe" ? "poll: probing with" : "poll: dispatching", item.address);
-          await dispatch(item, () => (candidate.kind === "investigate" ? forget(item.address) : releaseFollowup(item.address)), summary.dispatched);
+          const sent = await dispatch(item, () => (candidate.kind === "investigate" ? forget(item.address) : releaseFollowup(item.address)), summary.dispatched);
+          // The run's thread opens now, in Slack and on the board, not only once there is a report.
+          if (sent && candidate.kind === "investigate") notifyRun(item.address, { kind: "started" });
         }
         // CI results the listing above cannot see: long runs that started before the window, or
         // no run at all. Only once the model is up, like every other CI result.

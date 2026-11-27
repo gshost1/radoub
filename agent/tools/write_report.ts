@@ -6,7 +6,7 @@ import { reportBody, reportLabels, reportTitle, VERIFICATION, type Verification 
 import { upsertRunReport } from "../lib/reports.ts";
 import { getRun, getRunFor, updateState } from "../lib/state.ts";
 import { afterPendingPush, inRunOrder } from "../lib/run-lock.ts";
-import { postToRun, reportBlocks } from "../lib/slack.ts";
+import { notifyRun } from "../lib/notify.ts";
 
 export default defineTool({
   description:
@@ -44,7 +44,7 @@ export default defineTool({
         delete r.nudge;
       });
       await settleOutcome(address);
-      if (!run.dryRun) void postToRun(address, (r) => reportBlocks(r, summary));
+      if (!run.dryRun) notifyRun(address, { kind: "report", summary });
       return run.dryRun ? { dryRun: true, saved: where } : { issue: where, updated };
     });
   },

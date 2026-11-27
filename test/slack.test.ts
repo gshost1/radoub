@@ -212,3 +212,16 @@ test("doctor: Slack off passes; a bot token, the signing secret and approvers ma
   assert.equal((await checkSlack(env, answer({ ok: true }))).level, "FAIL", "no bot_id: not a bot token");
   assert.equal((await checkSlack({ ...env, RADOUB_SLACK_SIGNING_SECRET_PATH: "" }, answer({ ok: true, bot_id: "B1" }))).level, "FAIL");
 });
+
+test("a dispatched run opens its Slack thread at once: the root, nothing else", async () => {
+  Object.assign(process.env, ON, { RADOUB_SLACK_BOT_TOKEN_PATH: join(process.env.RADOUB_STATE_DIR!, "bot") });
+  await updateState((s) => {
+    s.runs["acme/z#9.1"] = run({ address: "acme/z#9.1", repo: "acme/z", runId: 9 });
+  });
+  const { calls, fetchImpl } = fakeSlack();
+  await slack.slackRunEvent("acme/z#9.1", { kind: "started" }, fetchImpl);
+  await slack.slackRunEvent("acme/z#9.1", { kind: "started" }, fetchImpl);
+  assert.deepEqual(calls.map((c) => [c.method, c.body.thread_ts ?? null]), [["chat.postMessage", null]]);
+  await slack.slackRunEvent("acme/z#9.1", { kind: "error", code: "RUN_TIMED_OUT" }, fetchImpl);
+  assert.equal(calls.at(-1)!.body.thread_ts, "101.0001", "the error lands in the thread the root opened");
+});

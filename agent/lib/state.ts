@@ -87,6 +87,8 @@ export interface RunRecord {
   approval?: { interactionId: string; at: string; reported?: boolean; patchSha256?: string; decidedBy?: string };
   /** The run's Slack thread, and the held-push card in it while it waits for a decision. */
   slack?: { channel: string; ts: string; heldTs?: string; heldText?: string; heldBlocks?: unknown[] };
+  /** The run's thread on Vercel Board. */
+  board?: { channel: string; id: string };
   /** The patch a person approved. push_fix pushes a held fix only when it is exactly this one. */
   approvedSha256?: string;
   /** Patches a person denied. They cannot be proposed again. */

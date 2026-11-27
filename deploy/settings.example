@@ -121,6 +121,20 @@ RADOUB_MODEL=
 # Slack must reach POST /eve/v1/slack (interactivity and the /radoub command). Expose only that path,
 # e.g. a Cloudflare tunnel with `path: ^/eve/v1/slack$`; the /ci/* routes stay on loopback.
 
+# --- Vercel Board (optional) -------------------------------------------------
+# One thread per run in one channel of your team's board (https://vercel.com/docs/board), written as
+# "radoub via <token owner>", with labels saying where the run is: state=investigating, fix-pushed,
+# needs-approval, approved, denied, fixed, no-fix, flake, agent-error; ci=green, red, missing.
+# A window like Slack: nothing on the board is read back, and approvals stay in Slack and /ci/approve.
+# The channel's name (lowercase); the first post creates it.
+#RADOUB_BOARD_CHANNEL=radoub
+# A Vercel token of someone on the team (mode 0600). RADOUB_VERCEL_TOKEN_PATH's file works.
+#RADOUB_BOARD_TOKEN_PATH=
+# The team. Default: RADOUB_VERCEL_TEAM_ID.
+#RADOUB_BOARD_TEAM=
+# One of the team's boards by name. Default: the team's default board.
+#RADOUB_BOARD_NAME=
+
 # --- Sandbox -----------------------------------------------------------------
 # docker (default), vercel, or local-stub. local-stub isolates nothing and is refused unless
 # RADOUB_TEST_MODE=1. Never set RADOUB_TEST_MODE in production: it also allows non-https GitHub URLs.
