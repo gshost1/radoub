@@ -32,6 +32,10 @@ export interface RunRecord {
   /** Remote tip we expect before the next push: the run's sha, then our last fix. */
   lastPushedSha?: string;
   firstPushAt?: string;
+  /** When the latest fix was pushed: the CI-result deadline counts from here. */
+  lastPushAt?: string;
+  /** The latest fix's CI result never arrived. Written by the host; `reported` once on the report and in the ledger. */
+  ciMissing?: { sha: string; at: string; message: string; reported?: boolean };
   /** Set when a fix commit's own CI failed: the run whose logs to read next. */
   ciRun?: { runId: number; attempt: number };
   /** Evaluation run: push_fix and write_report save files under dryRunDir() instead. */
@@ -97,7 +101,19 @@ export interface RunRecord {
   /** Every restart of this run, of any kind. Never reset. */
   restarts?: number;
   turns?: number;
-  tokens?: { input: number; output: number };
+  tokens?: Tokens;
+  /** The model that answered this run's calls (the configured one when they were made). */
+  model?: string;
+}
+
+/** Token use of one run. `input` includes cache reads and writes, as eve counts it. */
+export interface Tokens {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  /** Only when the provider reports a price (the AI Gateway does). */
+  costUsd?: number;
 }
 
 export interface State {

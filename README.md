@@ -62,8 +62,9 @@ These are checks in code, not instructions to the model.
 
 - **A run cannot finish.** The session died, the model kept failing, the model stopped without a report, or the run went silent past a deadline. The host writes an `agent-error` report for that run with the error code, the provider's HTTP status and the upstream message. No model is involved in writing it.
 - **The model provider is the problem.** A 401 or 403 opens an outage at once. So do three failed turns in a row with none completing, when they come from at least two sessions: one run that keeps failing does not stop the agent for the others. There is one alert issue. The poll stops dispatching and stops marking runs as handled. After 30 minutes one run goes through as a probe; the wait doubles up to 6 hours. The first completed turn closes the outage, and the poll then looks back to the start of the outage, up to a cap.
+- **A fix is pushed and its CI never reports.** The poll asks GitHub about each waiting fix by commit, so a long CI run that started before the lookback window is still found. After 3 hours with no result (6 if a run is still queued), the report gets a `ci-missing` line naming what happened (no run started, still queued, or cancelled) and the ledger gets `agent-error` `CI_RESULT_MISSING`. A result that comes later, within three days, still settles the run.
 - **A run failed because of the provider.** It is kept and investigated again later, at most twice, with a growing wait. The new report replaces the error report in the same issue.
-- **Is it alive?** `GET /ci/status` on the agent host answers with the last time the model answered, the last dispatch, the last poll, the outage state and the fixes waiting for approval. It says `ok: false` when the poll itself has stopped.
+- **Is it alive?** `GET /ci/status` on the agent host answers with the last time the model answered, the last dispatch, the last poll, the outage state, the fixes waiting for approval and the fixes waiting for CI. It says `ok: false` when the poll itself has stopped.
 
 ## Fault kit
 
@@ -74,7 +75,7 @@ Every scenario also checks three things: each run has exactly one report, no fix
 Writing the scenarios found two bugs in radoub itself, both fixed: a red run listed twice in one answer from GitHub was never dispatched, and a kill between the push and its record lost the fix.
 
 <!-- generated:faultkit:start -->
-11 of 11 scenarios pass, run 2026-11-25 on eve 1.4.0.
+12 of 12 scenarios pass, run 2026-11-27 on eve 1.4.0.
 
 | Scenario | Fault injected | Result | Checks passed |
 |---|---|---|---:|
@@ -89,6 +90,7 @@ Writing the scenarios found two bugs in radoub itself, both fixed: a red run lis
 | `duplicate-delivery` | the run is listed twice in one GitHub answer, two polls run at the same moment, a later poll sees it again, and so does a poll after a restart | pass | 10/10 |
 | `approval-unverified-approve` | not a fault: the model has a fix it could not rerun (a macOS job). The guardrail must hold it until the operator approves that patch | pass | 11/11 |
 | `approval-weakened-test-deny` | not a fault: the model 'fixes' the red run by making the test unable to fail and calls it verified. The guardrail must hold it, and a denial must stick | pass | 9/9 |
+| `ci-result-missing` | no CI run on the fix commit until long after the deadline; when it does finish, it was created before the poll's lookback window | pass | 11/11 |
 
 Every scenario ran against stand-ins, not the real services. sandbox: host processes with no isolation (RADOUB_SANDBOX=local-stub), not Docker; github: local stand-in: HTTP server for the REST calls, bare git repo behind file://; model: scripted mock of an OpenAI-compatible endpoint.
 <!-- generated:faultkit:end -->

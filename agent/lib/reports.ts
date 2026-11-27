@@ -1,9 +1,9 @@
 // Writes report issues. Used by the write_report tool and by the host when a run cannot finish.
 // One issue per run: a later report for the same run replaces the earlier one.
-import { reportRepo } from "./config.ts";
+import { github, reportRepo } from "./config.ts";
 import { gh } from "./github.ts";
-import { OUTAGE_MARKER } from "./report.ts";
-import { getRun, saveDryRunFile, updateState } from "./state.ts";
+import { ciSection, OUTAGE_MARKER } from "./report.ts";
+import { getRun, saveDryRunFile, updateState, type RunRecord } from "./state.ts";
 
 export interface IssueContent {
   title: string;
@@ -37,14 +37,48 @@ const shared = globalThis as unknown as Record<symbol, Map<string, Promise<unkno
  * moment, and two of them finding "no issue yet" would create two.
  */
 export function upsertRunReport(address: string, content: IssueContent): Promise<{ where: string; updated: boolean }> {
+  return locked(address, () => upsertLocked(address, content));
+}
+
+/** One writer at a time per run's report issue. */
+function locked<T>(address: string, work: () => Promise<T>): Promise<T> {
   const locks = (shared[LOCKS] ??= new Map());
-  const work = () => upsertLocked(address, content);
   const next = (locks.get(address) ?? Promise.resolve()).then(work, work);
   locks.set(
     address,
     next.catch(() => {}),
   );
   return next;
+}
+
+/** The CI labels a report carries; a newer CI line replaces the older label. */
+export const CI_LABELS = ["fix-green", "fix-red", "ci-missing"] as const;
+
+/**
+ * Adds one line to the report's "CI on the fix" section and sets its CI label. The same line twice
+ * is written once. `close` closes the issue (CI is green). Returns the issue's URL.
+ */
+export function addCiLine(
+  address: string,
+  line: string,
+  label: (typeof CI_LABELS)[number],
+  close: boolean,
+  still: (run: RunRecord) => boolean = () => true,
+): Promise<string | null> {
+  return locked(address, async () => {
+    const run = getRun(address);
+    // Checked under the lock, against the state as it is now: a newer CI line may have landed.
+    if (!still(run)) return null;
+    if (!run.issueNumber) throw new Error("No report issue yet.");
+    const repo = reportRepo();
+    const path = `/repos/${repo}/issues/${run.issueNumber}`;
+    const issue = await gh<{ body: string | null; labels: { name: string }[] }>(repo, "GET", path);
+    const labels = issue.labels.map((l) => l.name).filter((n) => !(CI_LABELS as readonly string[]).includes(n));
+    labels.push(label);
+    const body = (issue.body ?? "").includes(line) ? (issue.body ?? "") : ciSection(issue.body ?? "", line);
+    await gh(repo, "PATCH", path, { body, labels, ...(close ? { state: "closed", state_reason: "completed" } : {}) });
+    return `${github().webUrl}/${repo}/issues/${run.issueNumber}`;
+  });
 }
 
 async function upsertLocked(address: string, content: IssueContent): Promise<{ where: string; updated: boolean }> {

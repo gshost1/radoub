@@ -5,6 +5,7 @@ import { botLogin, owner, poll as pollConfig, probeTiming } from "./config.ts";
 import { supersededRuns, type WorkflowRunEvent } from "./filter.ts";
 import { appInstallations, installationTokenById, raw } from "./github.ts";
 import { accept, consider, forget, releaseFollowup, restoreRequeue, takePendingNudges, takeRequeues, type Candidate, type Dispatch } from "./intake.ts";
+import { ciVerdict, LOOKUP_AFTER_MS, markCiMissing, waitingForCi } from "./ci-wait.ts";
 import { applyWatchdog, flush, killSwitchOn } from "./lifecycle.ts";
 import { pollFinished, pollPlan, probeSent, type PollPlan } from "./outage.ts";
 import { loadState, updateState } from "./state.ts";
@@ -64,6 +65,52 @@ async function installationRepos(token: string): Promise<{ repos: Repo[]; trunca
     if (repositories.length < 100) return { repos, truncated: false };
   }
   return { repos, truncated: true };
+}
+
+/**
+ * Asks GitHub, by commit, about each fix in `repository` still waiting for its CI result. A finished
+ * result goes through the normal follow-up path (deduplicated there); past the deadline, the
+ * result is recorded as missing and flush() writes it to the report and the ledger.
+ */
+async function checkWaitingFixes(
+  token: string,
+  repository: Repo,
+  now: Date,
+  deadlineMs: number,
+  bot: string,
+  me: string,
+  dispatch: (item: Dispatch, onFail: () => Promise<void>, list: string[]) => Promise<boolean>,
+  summary: PollSummary,
+): Promise<void> {
+  const waiting = waitingForCi(loadState(), now).filter((w) => w.repo === repository.full_name && now.getTime() - Date.parse(w.pushedAt) >= LOOKUP_AFTER_MS);
+  for (const fix of waiting) {
+    let runs: Run[];
+    try {
+      const path = fix.workflowId !== undefined ? `/repos/${fix.repo}/actions/workflows/${fix.workflowId}/runs` : `/repos/${fix.repo}/actions/runs`;
+      ({ workflow_runs: runs } = await raw<{ workflow_runs: Run[] }>("GET", `${path}?head_sha=${fix.sha}&per_page=100`, token));
+    } catch (error) {
+      console.error("poll: looking up CI on a fix failed", fix.address, error);
+      summary.errors.push(`ci lookup ${fix.address}`);
+      continue;
+    }
+    const verdict = ciVerdict(fix, runs, now, deadlineMs, bot);
+    if (verdict.kind === "wait") continue;
+    if (verdict.kind === "missing") {
+      if (fix.noted) continue;
+      const marked = await updateState((s) => markCiMissing(s, fix.address, fix.sha, verdict.message, now));
+      if (marked) console.error("CI result missing", fix.address, verdict.message);
+      continue;
+    }
+    for (const run of verdict.runs) {
+      const candidate = consider({ action: "completed", workflow_run: run, repository }, bot, loadState(), me);
+      if ("ignored" in candidate || candidate.kind !== "followup") continue;
+      if (loadState().runs[candidate.decision.fix.address]?.approval) continue;
+      const item = await accept(candidate);
+      if ("ignored" in item) continue;
+      console.log("poll: dispatching a CI result found by commit", item.address);
+      await dispatch(item, () => releaseFollowup(item.address), summary.dispatched);
+    }
+  }
 }
 
 /** Runs under investigation: dispatched, with no report and no outcome yet. */
@@ -192,6 +239,9 @@ async function tick(send: Send): Promise<PollSummary> {
           console.log(plan.mode === "probe" ? "poll: probing with" : "poll: dispatching", item.address);
           await dispatch(item, () => (candidate.kind === "investigate" ? forget(item.address) : releaseFollowup(item.address)), summary.dispatched);
         }
+        // CI results the listing above cannot see: long runs that started before the window, or
+        // no run at all. Only once the model is up, like every other CI result.
+        if (plan.mode === "all") await checkWaitingFixes(token, repository, now, config.ciDeadlineMs, bot, me, dispatch, summary);
       }
     }
   } catch (error) {

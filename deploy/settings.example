@@ -94,6 +94,9 @@ RADOUB_MODEL=
 #RADOUB_MAX_IN_FLIGHT=3
 # A dispatched run with no report after this long gets a host-written error report.
 #RADOUB_RUN_DEADLINE_MINUTES=180
+# A pushed fix with no CI result of the failed workflow after this long is reported as
+# CI_RESULT_MISSING (a run still queued or in progress gets twice as long). A later result still counts.
+#RADOUB_CI_DEADLINE_MINUTES=180
 
 # --- Guardrails --------------------------------------------------------------
 # The most fix commits pushed to one branch in 24 hours, across all runs on it.

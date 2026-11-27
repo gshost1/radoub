@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { probeTiming, stateDir } from "./config.ts";
 import { appendLedger, ledgerLine } from "./ledger.ts";
 import { classify, DEFAULT_TIMING, probeDelayMs, recordCompletedTurn, recordFailure, type Failure, type Outage, type ProbeTiming } from "./outage.ts";
-import { agentErrorReport, heldReport, outageReport } from "./report.ts";
-import { upsertOutageAlert, upsertRunReport } from "./reports.ts";
+import { agentErrorReport, heldReport, outageReport, quoteUpstream } from "./report.ts";
+import { addCiLine, upsertOutageAlert, upsertRunReport } from "./reports.ts";
 import { findRunBySession, loadState, updateState, type RunRecord, type State } from "./state.ts";
 
 /** Turns of one run restarted after a model failure, before the run is given up. */
@@ -193,6 +193,33 @@ async function flushOnce(): Promise<void> {
       if (!r.dryRun && !repeat) appendLedger(ledgerLine(r, "agent-error", new Date(), failure.code));
     });
     console.error("agent-error report written", run.address, failure.code, failure.status ?? "");
+  }
+
+  // A pushed fix whose CI result never came: say so on the report, and give the run an outcome.
+  for (const run of Object.values(state.runs)) {
+    const missing = run.ciMissing;
+    if (!missing || missing.reported || run.dryRun) continue;
+    const failure: Failure = { code: "CI_RESULT_MISSING", message: missing.message, at: missing.at };
+    try {
+      const line = `- \`${missing.sha.slice(0, 7)}\`: no CI result. ${quoteUpstream(missing.message, 400)}`;
+      if (!run.issueNumber) throw new Error("no report issue to note it on");
+      // Skipped when the real result came in after the note was owed.
+      await addCiLine(run.address, line, "ci-missing", false, (r) => r.ci?.sha !== missing.sha);
+    } catch (error) {
+      console.error("CI-missing note failed; will retry", run.address, error);
+      continue;
+    }
+    await updateState((s) => {
+      const r = s.runs[run.address];
+      if (!r?.ciMissing || r.ciMissing.at !== missing.at || r.ciMissing.reported) return;
+      r.ciMissing.reported = true;
+      // A result that arrives later still counts: record_ci_result then writes the newer line.
+      if (r.ci?.sha === missing.sha) return;
+      r.error = failure;
+      r.outcome = "agent-error";
+      appendLedger(ledgerLine(r, "agent-error", new Date(), failure.code));
+    });
+    console.error("CI-missing noted", run.address, missing.sha.slice(0, 7));
   }
 
   for (const run of Object.values(state.runs)) {
