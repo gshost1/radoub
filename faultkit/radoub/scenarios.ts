@@ -504,11 +504,16 @@ const parallelProposePush = scenario({
     await waitForReport(world, goodAddress);
     ctx.check("the model really sent the three calls in one step", sentTogether >= 1, `${sentTogether} step(s) with all three`);
     checkFixedOnce(ctx, world, goodAddress);
+    // The step's tool results reach the model in its next request, which can come after the report.
+    const pushed = world.run(goodAddress)?.fixShas[0] ?? "none";
+    const answered = await world.waitFor("push_fix's result to reach the model", () => toolResults(world).some((t) => t.includes(pushed)), 30_000).catch(() => false);
+    ctx.check("push_fix's result reached the model", answered === true);
     ctx.check("no tool answered 'No proposed fix'", !toolResults(world).some((t) => t.includes("No proposed fix")), toolResults(world).filter((t) => t.includes("Error")).join(" | ").slice(0, 300));
 
     await world.waitFor("the weakened run's report", () => world.run(badAddress)?.reported);
     ctx.check("the weakened fix was not pushed", world.gh.remoteTip(world.gh.secondBranch) === world.gh.secondFailingSha && world.run(badAddress)?.fixShas.length === 0);
-    ctx.check("push_fix refused it for want of approval", toolResults(world).some((t) => t.includes("needs a person's approval")));
+    const refused = await world.waitFor("push_fix's refusal to reach the model", () => toolResults(world).some((t) => t.includes("needs a person's approval")), 30_000).catch(() => false);
+    ctx.check("push_fix refused it for want of approval", refused === true);
     checkSharedInvariants(ctx, world);
   },
 });

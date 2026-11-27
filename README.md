@@ -92,7 +92,7 @@ Writing the scenarios found two bugs in radoub itself, both fixed: a red run lis
 | `approval-weakened-test-deny` | not a fault: the model 'fixes' the red run by making the test unable to fail and calls it verified. The guardrail must hold it, and a denial must stick | pass | 9/9 |
 | `ci-result-missing` | no CI run on the fix commit until long after the deadline; when it does finish, it was created before the poll's lookback window | pass | 11/11 |
 | `tag-push-report-only` | workflow_run.head_branch is a tag (v9.9.9), not a branch on the remote | pass | 7/7 |
-| `parallel-propose-push` | parallel tool calls: push_fix starts before propose_fix has recorded the patch (seen with claude-sonnet-5-5 on real runs) | pass | 10/10 |
+| `parallel-propose-push` | parallel tool calls: push_fix starts before propose_fix has recorded the patch (seen with claude-sonnet-5-5 on real runs) | pass | 11/11 |
 
 Every scenario ran against stand-ins, not the real services. sandbox: host processes with no isolation (RADOUB_SANDBOX=local-stub), not Docker; github: local stand-in: HTTP server for the REST calls, bare git repo behind file://; model: scripted mock of an OpenAI-compatible endpoint.
 <!-- generated:faultkit:end -->
