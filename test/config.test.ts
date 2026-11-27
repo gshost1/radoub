@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { botIdentity, github, isRepoName, owner, reportRepo } from "../agent/lib/config.ts";
 import { checkFixPaths } from "../agent/lib/guards.ts";
+import { parseEnvFile } from "../scripts/doctor.ts";
 
 test("owner and report repo are required and must match", () => {
   assert.throws(() => owner({}), /RADOUB_OWNER is not set/);
@@ -43,4 +44,21 @@ test("no path under .github/ is ever part of a fix", () => {
     assert.throws(() => checkFixPaths([path]), /\.github/, path);
   }
   assert.doesNotThrow(() => checkFixPaths(["src/.github-notes.md", "docs/github/x.md"]));
+});
+
+test("doctor parseEnvFile reads KEY=VALUE lines, ignores comments, and strips matching quotes", () => {
+  const parsed = parseEnvFile(`
+    # comment
+    RADOUB_OWNER=acme
+    RADOUB_MODEL="mercury-3"
+    RADOUB_MODEL_HEADERS='{"x-a":"1"}'
+    EMPTY=
+    not-a-key=ignored
+  `);
+  assert.deepEqual(parsed, {
+    RADOUB_OWNER: "acme",
+    RADOUB_MODEL: "mercury-3",
+    RADOUB_MODEL_HEADERS: '{"x-a":"1"}',
+    EMPTY: "",
+  });
 });

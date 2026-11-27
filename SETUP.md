@@ -1,0 +1,151 @@
+# Setup Guide
+
+Get radoub watching your GitHub Actions failures in ~10 minutes. No public domain, TLS certificate, or inbound webhook is needed: radoub polls GitHub every minute and serves only on `127.0.0.1`.
+
+## Prerequisites
+
+- **Node.js 24+**
+- **GitHub account** (one private repo for reports + one GitHub App)
+- **Model API key** for any OpenAI-compatible endpoint (e.g. Inception `mercury-3`, OpenRouter, OpenCode Go)
+- **Sandbox backend** (pick one):
+  - **Docker** *(default)* — $0 extra vendor cost, runs locally on a Linux host with CPU/memory/PID/network limits.
+  - **Vercel Sandbox** *(optional, `RADOUB_SANDBOX=vercel`)* — runs each investigation in a remote Linux microVM on Vercel. Requires **no local Docker daemon, no `iptables`, and no root** (works on macOS, ARM64, or a non-root VPS).
+
+---
+
+## 1. Create the report repo and GitHub App
+
+1. Create a **private** repository under your GitHub account for radoub's report issues, e.g. `<you>/radoub-reports` (make sure Issues are enabled).
+2. Create a GitHub App at **https://github.com/settings/apps/new**:
+   - **GitHub App name:** unique slug, e.g. `<you>-radoub`
+   - **Homepage URL:** `https://github.com/<you>/radoub`
+   - **Webhook:** uncheck **Active**
+   - **Repository permissions:**
+     - **Actions:** `Read-only`
+     - **Contents:** `Read and write`
+     - **Issues:** `Read and write`
+     - *(Metadata auto-selects as `Read-only`; leave **Pull requests** at `No access`)*
+   - **Where can this GitHub App be installed?:** `Only on this account`
+3. Open **Credentials → Key pairs** (note: use **Key pairs**, not **Client secrets**), generate a private key, and save the downloaded `.pem` file with mode `0600`.
+4. Note the **App ID** (on **General**) and **slug** (from `github.com/apps/<slug>`).
+5. Open **Install App**, install it on your account, and select **`<you>/radoub-reports`** plus the repositories you want radoub to watch.
+
+---
+
+## 2. Save keys and write `radoub.env`
+
+Never put secret values inside `radoub.env`; store each secret in its own `0600` file outside the repo (for example `/etc/radoub/` for a system service, or `~/.config/radoub/` for a user service).
+
+```sh
+install -d -m 700 ~/.config/radoub
+# Copy your downloaded GitHub App .pem and model API key into place:
+install -m 600 /path/to/downloaded.private-key.pem ~/.config/radoub/github-app.pem
+printf '%s\n' '<your-model-api-key>' > ~/.config/radoub/model.key
+chmod 600 ~/.config/radoub/model.key
+```
+
+Create `~/.config/radoub/radoub.env` (see [deploy/settings.example](deploy/settings.example) for every optional setting):
+
+```dotenv
+RADOUB_OWNER=<your-github-username>
+RADOUB_REPORT_REPO=<your-github-username>/radoub-reports
+
+RADOUB_GITHUB_APP_ID=<app-id>
+RADOUB_GITHUB_APP_SLUG=<app-slug>
+RADOUB_GITHUB_APP_PRIVATE_KEY_PATH=/home/<user>/.config/radoub/github-app.pem
+
+RADOUB_STATE_DIR=/home/<user>/.local/state/radoub
+
+# Example: Inception Labs (mercury-3)
+RADOUB_MODEL=mercury-3
+RADOUB_MODEL_BASE_URL=https://api.inceptionlabs.ai/v1
+RADOUB_MODEL_PROVIDER=inception
+RADOUB_MODEL_API_KEY_PATH=/home/<user>/.config/radoub/model.key
+```
+
+### Choose your sandbox settings
+
+Add **one** of these blocks to `radoub.env`:
+
+**Option A — Docker (default, Linux VPS)**
+
+```dotenv
+RADOUB_SANDBOX=docker
+# Created by deploy/provision.sh (blocks host & private ranges):
+RADOUB_SANDBOX_NETWORK=radoub-sandbox
+# Or, for local/dev testing only on Docker's default bridge:
+# RADOUB_SANDBOX_OPEN_NETWORK=1
+```
+
+**Option B — Vercel Sandbox (no Docker or root required)**
+
+Save a Vercel API token from https://vercel.com/account/tokens to `~/.config/radoub/vercel.token` (`chmod 600`), then add:
+
+```dotenv
+RADOUB_SANDBOX=vercel
+RADOUB_VERCEL_TOKEN_PATH=/home/<user>/.config/radoub/vercel.token
+RADOUB_VERCEL_TEAM_ID=<team_...>
+RADOUB_VERCEL_PROJECT_ID=<prj_...>
+# 1 vCPU = 2 GB RAM, 2 vCPUs = 4 GB RAM
+RADOUB_SANDBOX_VCPUS=1
+RADOUB_SANDBOX_TIMEOUT_MINUTES=15
+```
+
+---
+
+## 3. Preflight check and build
+
+Install dependencies, run `npm run doctor` against your env file, and build with the matching sandbox backend:
+
+```sh
+npm ci
+npm run doctor -- --env ~/.config/radoub/radoub.env
+```
+
+Fix any `[FAIL]` lines before building:
+
+- **Docker:** `npm run build`
+- **Vercel Sandbox:** `npm run build:vercel`
+
+*(Note: `RADOUB_SANDBOX` must match between build time and run time.)*
+
+---
+
+## 4. Run it
+
+### Quick foreground start (either sandbox)
+
+```sh
+set -a && source ~/.config/radoub/radoub.env && set +a
+npm start
+```
+
+Check the heartbeat in another terminal:
+
+```sh
+curl -s http://127.0.0.1:3000/ci/status
+```
+
+### Linux VPS (Docker, system-wide systemd)
+
+From a machine with root SSH to your Linux `x86_64` host (with `/etc/radoub/radoub.env` and key files in place):
+
+```sh
+RADOUB_DEPLOY_HOST=<ssh-host> RADOUB_PROVISION=1 deploy/deploy.sh
+```
+
+`deploy/provision.sh` creates the `radoub` user, installs Node 24, creates the isolated `radoub-sandbox` Docker network, and enables `radoub-firewall.service` on boot.
+
+### Non-root Linux host (Vercel Sandbox, user systemd)
+
+Run `radoub` as a `systemd --user` service pointing `EnvironmentFile=` at `~/.config/radoub/radoub.env` and `ExecStart=` at `node <app-dir>/node_modules/eve/bin/eve.js start --host 127.0.0.1 --port 3100`.
+
+---
+
+## Day-to-day operations
+
+- **Heartbeat:** `curl -s http://127.0.0.1:<port>/ci/status`
+- **Manual poll:** `curl -s -X POST -H "authorization: Bearer $(cat $RADOUB_STATE_DIR/operator-token)" http://127.0.0.1:<port>/ci/poll`
+- **Dry-run a past failure** (pushes nothing, opens no issue): `POST /ci/dry-run` with `{"repo":"<owner>/<repo>","runId":123456}`
+- **Approve or deny a held fix:** `RADOUB_STATE_DIR=<state-dir> deploy/approve.sh '<owner/repo#run.attempt>' approve|deny <patch-id>`
+- **Emergency stop:** `touch $RADOUB_STATE_DIR/STOP` *(remove the file to resume)*

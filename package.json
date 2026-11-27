@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "build:stub": "RADOUB_SANDBOX=local-stub RADOUB_TEST_MODE=1 eve build",
     "build:vercel": "RADOUB_SANDBOX=vercel eve build",
+    "doctor": "node --experimental-strip-types scripts/doctor.ts",
     "faultkit": "node --experimental-strip-types faultkit/radoub/run.ts",
     "readme": "node --experimental-strip-types scripts/readme.ts",
     "readme:check": "node --experimental-strip-types scripts/readme.ts --check"

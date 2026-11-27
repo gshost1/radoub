@@ -2,7 +2,7 @@ import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { settleOutcome } from "../lib/ledger.ts";
-import { reportBody, reportTitle, VERIFICATION, type Verification } from "../lib/report.ts";
+import { reportBody, reportLabels, reportTitle, VERIFICATION, type Verification } from "../lib/report.ts";
 import { upsertRunReport } from "../lib/reports.ts";
 import { getRunFor, updateState } from "../lib/state.ts";
 
@@ -25,7 +25,7 @@ export default defineTool({
     if (run.approval) throw new Error("A fix of this run is waiting for a person's decision. Write the report after push_fix returns.");
     const title = reportTitle(run, summary);
     const body = reportBody(run, { diagnosis, verification, verificationNotes });
-    const labels = ["ci-failure", verification, ...(flake && run.fixShas.length === 0 ? ["flake"] : [])];
+    const labels = reportLabels(run, verification, flake);
     const { where, updated } = await upsertRunReport(address, { title, body, labels });
     await updateState((s) => {
       const r = s.runs[address]!;

@@ -21,6 +21,12 @@ export function reportTitle(run: RunRecord, summary: string): string {
   return defang(`${repo}@${run.branch}: ${summary}`).slice(0, 200);
 }
 
+/** Issue labels for a run report. A live run that pushed nothing is always labeled `no-fix`. */
+export function reportLabels(run: Pick<RunRecord, "dryRun" | "fixShas">, verification: Verification, flake?: boolean): string[] {
+  const effective: Verification = !run.dryRun && run.fixShas.length === 0 ? "no-fix" : verification;
+  return ["ci-failure", effective, ...(flake && run.fixShas.length === 0 ? ["flake"] : [])];
+}
+
 export function reportBody(
   run: RunRecord,
   input: { diagnosis: string; verification: Verification; verificationNotes?: string; workflow?: string },
