@@ -22,9 +22,9 @@ export const MODEL_PRICES: Record<string, Prices> = {
   "claude-sonnet-5-5": { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10 },
 };
 
-/** The price table row for a model id, or undefined when radoub has no price for it. A gateway id's `provider/` prefix is ignored. */
+/** The price table row for a model id, or undefined when radoub has no price for it. A gateway id's `provider/` prefix and a trailing `-YYYYMMDD` snapshot date are ignored. */
 export function pricesFor(model: string | undefined): Prices | undefined {
-  const name = model?.trim().split("/").at(-1);
+  const name = model?.trim().split("/").at(-1)?.replace(/-\d{8}$/, "");
   return name && Object.hasOwn(MODEL_PRICES, name) ? MODEL_PRICES[name] : undefined;
 }
 

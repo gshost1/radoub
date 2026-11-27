@@ -81,15 +81,23 @@ export function ledgerPath(): string {
 export function appendLedger(line: LedgerLine): void {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
   const model = line.model ?? process.env.RADOUB_MODEL?.trim();
-  const costUsd = line.costUsd ?? costUsdFor(line.tokens, model);
+  const costUsd = lineCostUsd({ ...line, ...(model ? { model } : {}) });
   const out = { ...line, ...(model ? { model } : {}), ...(costUsd !== undefined ? { costUsd } : {}) };
   appendFileSync(ledgerPath(), `${JSON.stringify(out)}\n`, { mode: 0o600 });
 }
 
-/** Pure: a line's cost in dollars: the recorded one, else computed from its tokens and model; undefined when unpriced. */
+const validCost = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
+/**
+ * Pure: a line's cost in dollars: the recorded one, else computed from its tokens and model, else
+ * the price the provider reported (the AI Gateway does, for models radoub has no price for).
+ * Undefined when none of those exist.
+ */
 export function lineCostUsd(line: LedgerLine): number | undefined {
-  if (typeof line.costUsd === "number" && Number.isFinite(line.costUsd) && line.costUsd >= 0) return line.costUsd;
-  return costUsdFor(line.tokens, line.model);
+  if (validCost(line.costUsd)) return line.costUsd;
+  const computed = costUsdFor(line.tokens, line.model);
+  if (computed !== undefined) return computed;
+  return validCost(line.tokens?.costUsd) && line.tokens.costUsd > 0 ? line.tokens.costUsd : undefined;
 }
 
 /** Pure: the last line per run, in first-seen order. Bad lines are skipped and counted. */

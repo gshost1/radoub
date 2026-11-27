@@ -25,8 +25,10 @@ test("an unknown, missing or inherited model name has no price", () => {
   assert.equal(costUsdFor({ input: Number.NaN, output: 1 }, SONNET), undefined);
 });
 
-test("a gateway id prices like its model name", () => {
+test("a gateway id or a dated snapshot prices like its model name", () => {
   assert.equal(costUsdFor(tokens, `anthropic/${SONNET}`), 0.63);
+  assert.equal(costUsdFor(tokens, `${SONNET}-20261101`), 0.63);
+  assert.equal(costUsdFor(tokens, `${SONNET}-beta`), undefined);
 });
 
 const line = (over: Partial<LedgerLine> & { runId: number }): LedgerLine => ({
@@ -69,6 +71,8 @@ test("lineCostUsd prefers the recorded cost, falls back to tokens and model, and
   assert.equal(lineCostUsd(line({ runId: 1, costUsd: 1.5, model: SONNET })), 1.5);
   assert.equal(lineCostUsd(line({ runId: 1, model: SONNET })), 2);
   assert.equal(lineCostUsd(line({ runId: 1 })), undefined);
+  assert.equal(lineCostUsd(line({ runId: 1, model: "other-1", tokens: { input: 5, output: 5, costUsd: 0.42 } })), 0.42, "the provider's own price when radoub has none");
+  assert.equal(lineCostUsd(line({ runId: 1, model: SONNET, tokens: { input: 1_000_000, output: 0, costUsd: 9 } })), 2, "the host's price wins over the provider's");
   assert.equal(lineCostUsd(line({ runId: 1, costUsd: -1, model: SONNET })), 2, "a bad recorded cost is ignored");
 });
 
@@ -81,7 +85,7 @@ test("the ledger table totals the cost, gives the median per run and counts runs
       line({ runId: 4 }), // no model
     ]),
   );
-  assert.match(out, /Model cost at list prices, all runs \(3 of 4 runs; 1 without a known model price\) \| \$6\.00 \|/);
+  assert.match(out, /Model cost at list prices, priced runs only \(3 of 4; 1 without a known model price\) \| \$6\.00 \|/);
   assert.match(out, /Median model cost per run \(priced runs\) \| \$2\.00 \|/);
 });
 

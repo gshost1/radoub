@@ -124,7 +124,7 @@ Run it: `npm ci && npm run build:stub && npm run faultkit`. Results go to `fault
 | Runs that needed a restart after a model failure | 0 |
 | Tokens, all runs | 3,234,832 |
 | Input tokens served from the prompt cache (1 run that counted it) | 88 % |
-| Model cost at list prices, all runs (1 of 3 runs; 2 without a known model price) | $0.15 |
+| Model cost at list prices, priced runs only (1 of 3; 2 without a known model price) | $0.15 |
 | Median model cost per run (priced runs) | $0.15 |
 
 Models named in the ledger: `claude-sonnet-5-5`. 2 older lines do not name one.

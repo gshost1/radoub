@@ -106,8 +106,8 @@ export function ledgerSection(ledgerText: string): string {
   const unpriced = lines.length - costs.length;
   if (costs.length > 0) {
     const total = costs.reduce((a, b) => a + b, 0);
-    const of = unpriced ? ` (${costs.length} of ${lines.length} runs; ${unpriced} without a known model price)` : "";
-    out.push(`| Model cost at list prices, all runs${of} | $${total.toFixed(2)} |`);
+    const which = unpriced ? `priced runs only (${costs.length} of ${lines.length}; ${unpriced} without a known model price)` : "all runs";
+    out.push(`| Model cost at list prices, ${which} | $${total.toFixed(2)} |`);
     out.push(`| Median model cost per run${unpriced ? " (priced runs)" : ""} | $${medianExact(costs)!.toFixed(2)} |`);
   } else {
     out.push("| Model cost | n/a (no run has a known model price) |");
