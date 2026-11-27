@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { github } from "../lib/config.ts";
 import { gh, jobLog } from "../lib/github.ts";
-import { ensureHistory } from "../lib/history.ts";
+import { ensureHistory, flakeFor } from "../lib/history.ts";
 import { errorLines, failedStepNames, runnerKind, selectFailedJobs, summarizeJobConclusions, tailLog } from "../lib/logs.ts";
 import { getRunFor } from "../lib/state.ts";
 
@@ -20,7 +20,7 @@ const MAX_JOB_PAGES = 3;
 
 export default defineTool({
   description:
-    "Fetch the failed workflow run: its jobs, which step failed, the runner kind (linux or macos), the last lines of each failed job's log plus the failure-looking lines above them (with line numbers), and CI history: the last green run of this workflow before the failure (diff against it to see what changed), recent runs, and earlier runs on the same commit (a pass there points at a flake).",
+    "Fetch the failed workflow run: its jobs, which step failed, the runner kind (linux or macos), the last lines of each failed job's log plus the failure-looking lines above them (with line numbers), and CI history: the last green run of this workflow before the failure (diff against it to see what changed), recent runs, and earlier runs on the same commit (a pass there points at a flake). `flakeEvidence` says, per failing job, how often it failed before in recent runs of this workflow and then passed on a rerun or a next commit with no code change.",
   inputSchema: z.object({
     run: z.string().describe("The run id from the task message, e.g. owner/repo#123.1"),
     lines: z.number().int().min(50).max(800).default(200).describe("Log lines to keep from the end of each failed job"),
@@ -63,7 +63,10 @@ export default defineTool({
         logTail: log,
       });
     }
-    const history = await ensureHistory(address).catch((error: Error) => ({ unavailable: error.message }));
+    const fetched = await ensureHistory(address).catch((error: Error) => ({ unavailable: error.message }));
+    // Flake evidence only for the jobs that failed now, so the output stays short.
+    const { flake, ...history } = "unavailable" in fetched ? { flake: undefined, ...fetched } : fetched;
+    const flakeEvidence = flakeFor(flake, failed.map((j) => j.name));
     return {
       repo: run.repo,
       branch: run.branch,
@@ -75,6 +78,7 @@ export default defineTool({
       failedJobs: out,
       otherFailedJobs: failed.slice(5).map((j) => j.name),
       history,
+      ...(flakeEvidence ? { flakeEvidence } : {}),
     };
   },
 });
