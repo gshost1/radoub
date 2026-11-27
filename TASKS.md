@@ -67,7 +67,7 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   writes the report when it runs out.
 - eve's failure events carry no HTTP status. radoub records the status in its own fetch wrapper.
 - PRs #1 to #6 are squash-merged into `main` (2026-11-25).
-- Not done: a pushed fix whose CI result never arrives keeps its previous ledger line.
+- Done (PR 14): a pushed fix whose CI result never arrives. The poll looks each waiting fix up by commit (the listing only sees runs created inside the lookback window), and past `RADOUB_CI_DEADLINE_MINUTES` (default 180; twice that for a run still queued) writes `agent-error` `CI_RESULT_MISSING` to the ledger and a line to the report. A late result still settles the run. Fault kit: `ci-result-missing`.
 - The network limit needs root once: `deploy/provision.sh` creates the sandbox network and firewall
   rules. Not run here (no root). The CPU, memory and process limits are checked on a real Docker
   daemon in CI (`scripts/docker-limits-check.ts`).

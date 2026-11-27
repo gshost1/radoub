@@ -75,6 +75,16 @@ export function ledgerSection(ledgerText: string): string {
     `| Runs that needed a restart after a model failure | ${lines.filter((l) => l.resumes > 0).length} |`,
     `| Tokens, all runs | ${tokens.toLocaleString("en-US")} |`,
   ];
+  const input = lines.reduce((sum, l) => sum + (l.tokens?.input ?? 0), 0);
+  const cacheRead = lines.reduce((sum, l) => sum + (l.tokens?.cacheRead ?? 0), 0);
+  if (cacheRead > 0 && input > 0) {
+    const cached = lines.filter((l) => (l.tokens?.cacheRead ?? 0) > 0).length;
+    out.push(`| Input tokens served from the prompt cache (${cached} run${cached === 1 ? "" : "s"} with caching) | ${Math.round((100 * cacheRead) / input)} % |`);
+  }
+  const cost = lines.reduce((sum, l) => sum + (l.tokens?.costUsd ?? 0), 0);
+  if (cost > 0) out.push(`| Model cost reported by the provider | $${cost.toFixed(2)} |`);
+  const models = [...new Set(lines.map((l) => l.model).filter((m): m is string => Boolean(m)))];
+  if (models.length) out.push("", `Models named in the ledger: ${models.map((m) => `\`${cell(m)}\``).join(", ")}.`);
   if (skipped > 0) out.push("", `${skipped} ledger line${skipped === 1 ? " was" : "s were"} unreadable and left out.`);
   return out.join("\n");
 }

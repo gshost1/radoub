@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { stateDir } from "./config.ts";
 import { MAX_FIX_ATTEMPTS } from "./filter.ts";
-import { updateState, type RunRecord } from "./state.ts";
+import { updateState, type RunRecord, type Tokens } from "./state.ts";
 
 export const OUTCOMES = ["fix-green", "fix-red", "unverified-macos", "no-fix", "flake", "agent-error"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
@@ -26,8 +26,26 @@ export interface LedgerLine {
   turns: number;
   /** Turns restarted after a model failure or after ending early. */
   resumes: number;
-  tokens: { input: number; output: number };
+  /** `input` includes cache reads and writes. */
+  tokens: Tokens;
   fixes: number;
+  /** The model that handled the run, as configured when the line was written. */
+  model?: string;
+}
+
+/** Adds one model call's usage, as eve reports it, to a run's running total. */
+export function addUsage(
+  total: Tokens | undefined,
+  usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; costUsd?: number },
+): Tokens {
+  const out: Tokens = { input: (total?.input ?? 0) + usage.inputTokens, output: (total?.output ?? 0) + usage.outputTokens };
+  const cacheRead = (total?.cacheRead ?? 0) + (usage.cacheReadTokens ?? 0);
+  const cacheWrite = (total?.cacheWrite ?? 0) + (usage.cacheWriteTokens ?? 0);
+  const costUsd = (total?.costUsd ?? 0) + (usage.costUsd ?? 0);
+  if (cacheRead) out.cacheRead = cacheRead;
+  if (cacheWrite) out.cacheWrite = cacheWrite;
+  if (costUsd) out.costUsd = Math.round(costUsd * 1e6) / 1e6;
+  return out;
 }
 
 function seconds(from: string, to: string): number {
@@ -48,7 +66,7 @@ export function ledgerLine(run: RunRecord, outcome: Outcome, now: Date, code?: s
     ...(outcome === "fix-green" ? { secondsToGreen: seconds(run.createdAt, at) } : {}),
     turns: run.turns ?? 0,
     resumes: run.restarts ?? 0,
-    tokens: { input: run.tokens?.input ?? 0, output: run.tokens?.output ?? 0 },
+    tokens: { input: 0, output: 0, ...run.tokens },
     fixes: run.fixShas.length,
   };
 }
@@ -59,7 +77,8 @@ export function ledgerPath(): string {
 
 export function appendLedger(line: LedgerLine): void {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  appendFileSync(ledgerPath(), `${JSON.stringify(line)}\n`, { mode: 0o600 });
+  const model = line.model ?? process.env.RADOUB_MODEL?.trim();
+  appendFileSync(ledgerPath(), `${JSON.stringify(model ? { ...line, model } : line)}\n`, { mode: 0o600 });
 }
 
 /** Pure: the last line per run, in first-seen order. Bad lines are skipped and counted. */

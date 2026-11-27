@@ -17,7 +17,9 @@ import type { WorkflowRunEvent } from "../lib/filter.ts";
 import { gh } from "../lib/github.ts";
 import { dryRunIntake, rememberSession } from "../lib/intake.ts";
 import { flush, killSwitchOn, onCompleted, onFailed, toFailure } from "../lib/lifecycle.ts";
+import { addUsage } from "../lib/ledger.ts";
 import { lastSeen } from "../lib/observe.ts";
+import { waitingForCi } from "../lib/ci-wait.ts";
 import { runPoll } from "../lib/poll.ts";
 import { findRunBySession, loadState, updateState } from "../lib/state.ts";
 import { OPERATOR_AUTH } from "../tools/push_fix.ts";
@@ -78,7 +80,8 @@ function status(): Record<string, unknown> {
       total: runs.length,
       inFlight: runs.filter((r) => !r.outcome && !r.reported && !r.pendingError).length,
       waitingForModel: runs.filter((r) => r.requeue).length,
-      reportsOwed: runs.filter((r) => r.pendingError).length,
+      reportsOwed: runs.filter((r) => r.pendingError || (r.ciMissing && !r.ciMissing.reported)).length,
+      waitingForCi: waitingForCi(state, new Date()).map((w) => ({ run: w.address, commit: w.sha.slice(0, 12), since: w.pushedAt, reportedMissing: w.noted })),
       heldForApproval: runs.filter((r) => r.approval).map((r) => ({ run: r.address, since: r.approval!.at, patch: r.approval!.patchSha256?.slice(0, 12) ?? null, reasons: r.proposal?.reasons ?? [] })),
     },
   };
@@ -200,11 +203,11 @@ export default defineChannel<undefined, void, { address: string }>({
     },
     async "usage.recorded"(event, ctx) {
       await quietly("usage.recorded handler", async () => {
-        const { inputTokens, outputTokens } = event.data.usage;
+        const usage = event.data.usage;
         await updateState((s) => {
           const run = findRunBySession(s, ctx.session.id);
           if (!run) return;
-          run.tokens = { input: (run.tokens?.input ?? 0) + inputTokens, output: (run.tokens?.output ?? 0) + outputTokens };
+          run.tokens = addUsage(run.tokens, usage);
         });
       });
     },

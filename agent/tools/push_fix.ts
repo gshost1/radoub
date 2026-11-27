@@ -115,6 +115,8 @@ export default defineTool({
         if (!r.fixShas.includes(sha)) r.fixShas.push(sha);
         r.lastPushedSha = sha;
         r.firstPushAt ??= new Date().toISOString();
+        r.lastPushAt = new Date().toISOString();
+        delete r.ciMissing;
         delete r.proposal;
         delete r.approval;
         delete r.approvedSha256;

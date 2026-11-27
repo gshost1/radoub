@@ -2,6 +2,9 @@
 // its own invariant and then the three shared ones.
 //
 // ALL OF THESE RUN AGAINST STUBS: no Docker, no real GitHub, no real model. See STUBS in world.ts.
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { ModelRequest, Reply } from "../mock-model.ts";
 import type { Scenario, ScenarioContext } from "../scenario.ts";
 import { checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, STUBS, waitForReport, type World } from "./world.ts";
@@ -453,6 +456,59 @@ const approvalHoldDeny = scenario({
   },
 });
 
+/** Moves the run's last push back in time in the agent's state file, between two poll ticks. */
+function agePush(world: World, address: string, ms: number): void {
+  const path = join(world.stateDir, "state.json");
+  const state = JSON.parse(readFileSync(path, "utf8")) as { runs: Record<string, { lastPushAt?: string }> };
+  const run = state.runs[address];
+  if (!run?.lastPushAt) throw new Error(`no push recorded for ${address}`);
+  run.lastPushAt = new Date(Date.parse(run.lastPushAt) - ms).toISOString();
+  writeFileSync(path, JSON.stringify(state, null, 2));
+}
+
+const ciResultMissing = scenario({
+  name: "ci-result-missing",
+  title: "The fix is pushed and GitHub never reports CI on it; the result comes three hours late",
+  fault: "no CI run on the fix commit until long after the deadline; when it does finish, it was created before the poll's lookback window",
+  asserts: [
+    "past the deadline the run gets an outcome (agent-error CI_RESULT_MISSING) and a line on its report, which stays open",
+    "a late result outside the lookback window is still found, by commit, and settles the run as fix-green",
+  ],
+  async run(ctx) {
+    const world = await createWorld(ctx, "ci-result-missing");
+    const run = world.gh.addFailedRun();
+    const address = world.address(run);
+    await world.poll();
+    const reported = await waitForReport(world, address);
+    checkFixedOnce(ctx, world, address);
+    const fix = reported.fixShas[0]!;
+
+    // Nothing happens on GitHub. Four hours pass (the default deadline is three).
+    agePush(world, address, 4 * 3_600_000);
+    await world.poll();
+    await world.poll();
+    const missing = await world.waitFor("the missing CI result to reach the ledger", () => (world.ledger().at(-1)?.code === "CI_RESULT_MISSING" ? world.ledger().at(-1) : undefined));
+    ctx.check("the ledger's last line is agent-error CI_RESULT_MISSING", missing.outcome === "agent-error", JSON.stringify(missing));
+    let issue = world.reportsFor(address)[0];
+    ctx.check(
+      "the report says so, stays open, and keeps the model's diagnosis",
+      issue?.state === "open" && issue.labels.includes("ci-missing") && /no CI result\. No run of/.test(issue.body) && issue.labels.includes("verified-locally"),
+      `state ${issue?.state}, labels ${issue?.labels.join(",")}`,
+    );
+    ctx.check("one report for the run", world.reportsFor(address).length === 1);
+
+    // The result finally comes, from a run that started before the poll's lookback window.
+    const old = new Date(Date.now() - 5 * 3_600_000).toISOString();
+    world.gh.addBotRun(fix, "success", { created_at: old });
+    await world.poll();
+    await world.waitFor("the late green result to be recorded", () => world.run(address)?.outcome === "fix-green");
+    issue = world.reportsFor(address)[0];
+    ctx.check("the late result is found by commit and the issue closed as fix-green", issue?.state === "closed" && issue.labels.includes("fix-green") && !issue.labels.includes("ci-missing"), `labels ${issue?.labels.join(",")}`);
+    ctx.check("the ledger's last line for the run is now fix-green", world.ledger().at(-1)?.outcome === "fix-green", world.ledger().map((l) => `${l.outcome}${l.code ? `:${l.code}` : ""}`).join(", "));
+    checkSharedInvariants(ctx, world);
+  },
+});
+
 export const scenarios: Scenario[] = [
   baseline,
   kill9MidModelCall,
@@ -465,4 +521,5 @@ export const scenarios: Scenario[] = [
   duplicateDelivery,
   approvalHoldApprove,
   approvalHoldDeny,
+  ciResultMissing,
 ];
