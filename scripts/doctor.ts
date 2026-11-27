@@ -11,12 +11,13 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { appId, appPrivateKey, appSlug, botIdentity, github, owner, reportRepo, USER_AGENT } from "../agent/lib/config.ts";
+import { appId, appPrivateKey, appSlug, botIdentity, github, owner, reportRepo, USER_AGENT, xnuConfig, type XnuConfig } from "../agent/lib/config.ts";
 import { parseModelConfig, requestHeaders, userAgent } from "../agent/lib/model.ts";
 import { sandboxLimits } from "../agent/lib/sandbox-limits.ts";
 import { boardConfig, boardHandle, type BoardConfig } from "../agent/lib/board.ts";
 import { slackConfig, slackSigningSecret } from "../agent/lib/slack.ts";
 import { parseVercelSandboxConfig, resolveSandboxKind } from "../agent/lib/sandbox-vercel.ts";
+import { computeVm, type Vm } from "../agent/lib/sandbox-xnu.ts";
 
 type Env = Record<string, string | undefined>;
 type Level = "PASS" | "WARN" | "FAIL";
@@ -202,6 +203,32 @@ export async function checkBoard(env: Env, open: (cfg: BoardConfig) => { me(): P
   }
 }
 
+/**
+ * Checks the optional macOS guests: the settings, the key files, and that the service account can
+ * read the VM (one REST get). Never starts the VM and never connects to it.
+ */
+export async function checkXnu(env: Env, vmFor: (cfg: XnuConfig) => Vm = (cfg) => computeVm(cfg)): Promise<Check> {
+  let cfg;
+  try {
+    cfg = xnuConfig(env);
+  } catch (error) {
+    return { level: "FAIL", detail: (error as Error).message };
+  }
+  if (!cfg) return { level: "PASS", detail: "off (RADOUB_XNU_INSTANCE not set): macOS jobs are diagnosed from the log only" };
+  const files = [cfg.keyPath, ...(cfg.transport.kind === "ssh" ? [cfg.transport.keyPath, cfg.transport.knownHostsPath] : [])];
+  const missing = files.filter((f) => !existsSync(f));
+  if (missing.length) return { level: "FAIL", detail: `missing: ${missing.join(", ")}` };
+  const open = [cfg.keyPath, ...(cfg.transport.kind === "ssh" ? [cfg.transport.keyPath] : [])].filter((f) => (statSync(f).mode & 0o077) !== 0);
+  try {
+    const { status } = await vmFor(cfg).get();
+    const detail = `VM ${cfg.instanceUrl.split("/instances/")[1]} is ${status}; idle stop after ${cfg.idleMs / 60_000} min, ${cfg.maxGuests} guest(s) at once`;
+    if (open.length) return { level: "WARN", detail: `${detail}; ${open.join(", ")} readable by others (recommended: 0600)` };
+    return { level: "PASS", detail };
+  } catch (error) {
+    return { level: "FAIL", detail: `the VM could not be read: ${(error as Error).message.slice(0, 200)}` };
+  }
+}
+
 async function runDoctor(env: Env): Promise<number> {
   let passed = 0;
   let warned = 0;
@@ -367,6 +394,10 @@ async function runDoctor(env: Env): Promise<number> {
   } catch (error) {
     report("FAIL", "sandbox", (error as Error).message);
   }
+
+  // 5b. macOS guests (optional)
+  const xnuCheck = await checkXnu(env);
+  report(xnuCheck.level, "sandbox:macos", xnuCheck.detail);
 
   // 6. Slack (optional)
   const slackCheck = await checkSlack(env);

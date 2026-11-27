@@ -163,3 +163,29 @@ RADOUB_SANDBOX_NETWORK=radoub-sandbox
 # 1 vCPU = 2 GB RAM, 2 vCPUs = 4 GB RAM. Timeout is extended by eve while commands are active.
 #RADOUB_SANDBOX_VCPUS=2
 #RADOUB_SANDBOX_TIMEOUT_MINUTES=15
+
+# Optional: macOS guests for runs with a failing macOS job (lib/sandbox-xnu.ts, deploy/xnu/).
+# Hosted macOS 27.2 on xnulinux, one GCP VM that radoub starts when a macOS run needs it and stops
+# when idle. Off unless RADOUB_XNU_INSTANCE is set; then every other run still uses the sandbox
+# above, and a macOS run whose guest cannot be had falls back to it. Run time only (no rebuild).
+#RADOUB_XNU_INSTANCE=<project>/<zone>/<instance>
+# Service-account key (JSON, 0600) whose role allows only compute.instances.get/start/stop on that
+# VM and compute.zoneOperations.get.
+#RADOUB_XNU_GCP_KEY_PATH=/etc/radoub/gcp-vm.json
+# SSH key whose line in the VM's authorized_keys is
+#   restrict,command="/home/<user>/radoub/xnu-sandbox --ssh" ssh-ed25519 ... radoub-xnu
+# and the pinned host key, under RADOUB_XNU_HOST_KEY_ALIAS (the VM's IP changes on every start).
+#RADOUB_XNU_SSH_KEY_PATH=/etc/radoub/xnu-ssh-key
+#RADOUB_XNU_KNOWN_HOSTS_PATH=/etc/radoub/xnu-known_hosts
+#RADOUB_XNU_HOST_KEY_ALIAS=xnu-runner
+#RADOUB_XNU_SSH_USER=george
+# Stop the VM after this long with no guest (0: right after the last one).
+#RADOUB_XNU_IDLE_MINUTES=15
+# Guests at once (the helper runs one), how long a macOS run waits for one before it falls back,
+# and how long a guest may go without a command before it is torn down.
+#RADOUB_XNU_MAX_GUESTS=1
+#RADOUB_XNU_SLOT_WAIT_MINUTES=20
+#RADOUB_XNU_GUEST_IDLE_MINUTES=60
+# How long a session's sandbox (any kind) keeps running between turns before eve stops it. A macOS
+# guest is torn down then; the next turn gets a fresh one.
+#RADOUB_SANDBOX_IDLE_SECONDS=300

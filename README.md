@@ -273,6 +273,18 @@ Source: the prototype's service journal on its host, read on 2026-11-24.
 
 **What is still unproven.** The service now runs on its owner's real repositories, against GitHub itself, in Vercel Sandboxes, on `claude-sonnet-5-5`: see the live record and the evaluation on real failures above. The Docker sandbox has not yet run real jobs on a host (the build machine has no Docker daemon; CI checks its limits on a real one). The fault kit results were measured against local stand-ins with a scripted model, and no real provider outage has happened on the current code yet.
 
+## macOS jobs
+
+A run with a failing macOS job gets a macOS guest instead of the Linux sandbox, so a Swift or Xcode fix can be rerun before it goes out. The guest is hosted macOS 27.2 running on [xnulinux](https://github.com/gshost1/xnulinux) on one arm64 GCP VM. It boots in about 10 seconds on a fresh copy-on-write overlay of a read-only disk image, lives for the whole session (many commands), and is thrown away when the session ends or goes idle. Like the Linux sandbox it holds no token and no key: the failing commit arrives as a tarball the host fetched.
+
+- **Verification.** A fix whose failing test fails before it and passes after it in the guest is recorded as `verified-macos-hosted`, never as `verified-locally`, so the report says where it ran. It goes out without a person like a fix verified in the Linux sandbox; the weakened-test hold applies as before. Hosted macOS on xnulinux is not GitHub's macOS runner, so CI on the fix still decides.
+- **The VM costs money only while it runs.** radoub starts it (Compute REST, a service account allowed only get, start and stop on that one VM) when a macOS run needs a guest, and stops it after `RADOUB_XNU_IDLE_MINUTES` (default 15) with no guest. A watchdog timer on the VM powers it off after 30 minutes with no guest and no helper call, so a radoub that crashed does not leave it running. A guest with no command for an hour is torn down by both.
+- **What radoub's SSH key can do.** Its line in the VM's `authorized_keys` is `restrict,command=".../xnu-sandbox --ssh"`: no shell, no forwarding, only the helper's verbs (`status`, `start`, `exec`, `kill`, `get`, `put`, `rm`, `stop`). The helper (`deploy/xnu/xnu-sandbox`) takes only a session id and base64 data as arguments; commands run inside the guest as its unprivileged user, never on the VM. The host key is pinned.
+- **What the guest can reach.** The internet (package downloads, GitHub), but not the VM's own services, the cloud metadata server (which would hand out the VM's service-account token) or private address ranges: the helper puts firewall rules in front of the guest's network after every boot.
+- **When there is no guest.** A VM that does not start, a guest that does not boot, or a slot that stays busy: the run continues in the Linux sandbox, as before, and the fix stays `unverified-macos`. A guest that dies mid-run is replaced once or twice, with an empty workspace; the model is told to check out again. Fault kit: `xnu-boot-fails`, `xnu-guest-dies`.
+
+<!-- xnu-eval -->
+
 ## Run it
 
 Requirements: Node 24, Docker, a GitHub App installed on the repositories to watch (read access to Actions and metadata, write access to contents and to issues of the report repository; no pull request permission), and a model: Anthropic directly (prompt caching on by itself), the Vercel AI Gateway, or any OpenAI-compatible endpoint.
@@ -298,7 +310,8 @@ Every setting is an environment variable. `deploy/settings.example` lists them a
 ## Limits
 
 - One process, one host. State is a JSON file and eve's local workflow store.
-- Jobs that need macOS are diagnosed from the log only. Their fixes always wait for a person.
+- macOS jobs get a hosted macOS guest only when `RADOUB_XNU_INSTANCE` is set (see [macOS jobs](#macos-jobs)); otherwise they are diagnosed from the log only and their fixes wait for a person. The guest is macOS 27.2 on xnulinux, not GitHub's macOS runner: a fix that passes there can still fail in CI, and CI on the fix decides. One guest at a time; a second macOS run waits for it, then falls back to the Linux sandbox.
+- The VM-side helper cannot be updated with radoub's own key, which may only call the helper's verbs. Updating it needs another key on the VM.
 - The sandbox network rules need root on the host. `deploy/provision.sh` installs them as a service that runs before the agent at every boot. They are not part of what CI checks, and the deploy scripts have not been run yet.
 - The agent's user starts containers, so it is in the `docker` group, which is as good as root on that host. Nothing else should run as that user.
 - A fix whose CI result never arrives keeps its earlier line in the ledger.
