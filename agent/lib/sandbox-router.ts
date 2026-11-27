@@ -109,7 +109,12 @@ export const RoutedSandbox = defineSandboxProvider<RouterOptions, object | undef
         } catch (error) {
           console.error("xnu: could not tell whether the run needs macOS; using the Linux sandbox", (error as Error).message);
         }
-        if (!run) return startBase(ctx, open, artifact);
+        if (!run) {
+          // A session that had a guest and now gets Linux must not keep the macOS mark.
+          const bound = findRunBySession(loadState(), ctx.session.id);
+          if (bound?.sandbox) await markRun(bound.address, (r) => void delete r.sandbox);
+          return startBase(ctx, open, artifact);
+        }
         const id = guestId(ctx.session.id);
         try {
           await manager().acquire(id);
