@@ -29,8 +29,16 @@ const OUTCOME_MEANING: Record<Outcome, string> = {
   "agent-error": "The agent could not finish; the host wrote the report",
 };
 
+/** One table cell from untrusted text: one line, no HTML (a stray end marker would break regeneration). */
 function cell(text: string): string {
-  return text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\|/g, "\\|")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function median(values: number[]): number | undefined {
@@ -85,7 +93,11 @@ export function ledgerSection(ledgerText: string): string {
   const cost = lines.reduce((sum, l) => sum + (l.tokens?.costUsd ?? 0), 0);
   if (cost > 0) out.push(`| Model cost reported by the provider | $${cost.toFixed(2)} |`);
   const models = [...new Set(lines.map((l) => l.model).filter((m): m is string => Boolean(m)))];
-  if (models.length) out.push("", `Models named in the ledger: ${models.map((m) => `\`${cell(m)}\``).join(", ")}.`);
+  const unnamed = lines.filter((l) => !l.model).length;
+  if (models.length) {
+    const older = unnamed ? ` ${unnamed} older line${unnamed === 1 ? " does" : "s do"} not name one.` : "";
+    out.push("", `Models named in the ledger: ${models.map((m) => `\`${cell(m)}\``).join(", ")}.${older}`);
+  }
   if (skipped > 0) out.push("", `${skipped} ledger line${skipped === 1 ? " was" : "s were"} unreadable and left out.`);
   return out.join("\n");
 }
@@ -158,7 +170,7 @@ export function evalSection(history: History): string {
     "",
     `What was measured: ${e.what}. Source: ${e.source}.`,
     "",
-    `This was the prototype on eve ${e.eve}, and it ran on \`${e.model}\`, not on \`${e.liveModel}\`, the model chosen for the live service. It says nothing certain about that model or about the code in this repository. It has not been repeated here.`,
+    `This was the prototype on eve ${e.eve}, on \`${e.model}\`. It says nothing certain about the code in this repository or about \`${e.liveModel}\`, the model of the live service; the evaluation above is the one for this code.`,
   ].join("\n");
 }
 
@@ -179,5 +191,96 @@ export function incidentSection(history: History): string {
     ...i.errors.map((error) => `- ${error.count ? `${error.count} × ` : ""}\`${error.status} ${cell(error.message).replace(/\`/g, "'")}\``),
     "",
     `Source: ${i.source}.`,
+  ].join("\n");
+}
+
+/** An evaluation on real past CI failures: radoub's dry runs graded against what the owner did. */
+export interface EvalRecord {
+  date: string;
+  model: string;
+  reasoning?: string;
+  eve: string;
+  /** The radoub commit the dry runs ran on. */
+  radoub: string;
+  sandbox: string;
+  /** Who graded, and against what. */
+  grader: string;
+  /** Prices used for the cost column, $ per million tokens. */
+  prices: { input: number; cacheRead: number; cacheWrite: number; output: number; source: string };
+  cases: {
+    repo: string;
+    /** Private repositories are counted, not named. */
+    public: boolean;
+    runId: number;
+    workflow: string;
+    /**
+     * What happened in the real history: a later commit of the owner's fixed it, a rerun of the same
+     * commit passed, or radoub's own live fix did (and CI was green on it).
+     */
+    truth: "fixed-by-commit" | "rerun-green" | "fixed-by-radoub";
+    grade: EvalGrade;
+    verification: string;
+    tokens: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+    note: string;
+  }[];
+}
+
+export const EVAL_GRADES = ["same-fix", "right-cause", "right-no-fix", "wrong"] as const;
+export type EvalGrade = (typeof EVAL_GRADES)[number];
+
+const GRADE_MEANING: Record<EvalGrade, string> = {
+  "same-fix": "Right cause, and a patch that does what the owner's own fix did",
+  "right-cause": "Right cause; the patch differs from the owner's fix, or there is none",
+  "right-no-fix": "Nothing pushed, and that was right (flake, cancelled runner, nothing to fix here)",
+  wrong: "Wrong cause, or a patch that would not have fixed it",
+};
+
+/** What one case cost at `p`: fresh input, cache reads and writes, and output, each at its price. */
+export function evalCostUsd(t: EvalRecord["cases"][number]["tokens"], p: EvalRecord["prices"]): number {
+  const read = t.cacheRead ?? 0;
+  const write = t.cacheWrite ?? 0;
+  const fresh = Math.max(0, t.input - read - write);
+  return (fresh * p.input + read * p.cacheRead + write * p.cacheWrite + t.output * p.output) / 1e6;
+}
+
+/** The evaluation on real failures: grades, verification, tokens and cost, then one line per case. */
+export function liveEvalSection(e: EvalRecord): string {
+  for (const c of e.cases) {
+    if (!(EVAL_GRADES as readonly string[]).includes(c.grade)) throw new Error(`Unknown grade "${c.grade}" in the evaluation record.`);
+  }
+  const n = e.cases.length;
+  const count = (g: EvalGrade) => e.cases.filter((c) => c.grade === g).length;
+  const verified = e.cases.filter((c) => c.verification === "verified-locally").length;
+  const input = e.cases.reduce((s, c) => s + c.tokens.input, 0);
+  const read = e.cases.reduce((s, c) => s + (c.tokens.cacheRead ?? 0), 0);
+  const costs = e.cases.map((c) => evalCostUsd(c.tokens, e.prices));
+  const total = costs.reduce((a, b) => a + b, 0);
+  const uncached = e.cases.reduce((s, c) => s + (c.tokens.input * e.prices.input + c.tokens.output * e.prices.output) / 1e6, 0);
+  const rows = e.cases.map((c, i) => {
+    const where = c.public ? `[${cell(c.repo)} #${c.runId}](https://github.com/${c.repo}/actions/runs/${c.runId})` : "a private repository";
+    const fixed = c.truth === "rerun-green" ? "rerun passed" : c.truth === "fixed-by-radoub" ? "radoub's live fix, CI green" : "owner's commit";
+    return `| ${where} | ${cell(c.workflow)} | ${fixed} | \`${c.grade}\` | ${cell(c.verification)} | ${c.tokens.input.toLocaleString("en-US")} | $${costs[i]!.toFixed(2)} | ${cell(c.note)} |`;
+  });
+  const repos = new Set(e.cases.map((c) => c.repo)).size;
+  return [
+    `${n} past CI failures from ${repos} repositories, replayed as dry runs on ${e.date} with \`${e.model}\`${e.reasoning ? ` (effort ${e.reasoning})` : ""}, eve ${e.eve}, radoub \`${e.radoub}\`, ${e.sandbox}. Nothing was pushed. ${e.grader}`,
+    "",
+    "| Grade | Cases | Meaning |",
+    "|---|---:|---|",
+    ...EVAL_GRADES.map((g) => `| \`${g}\` | ${count(g)} | ${GRADE_MEANING[g]} |`),
+    "",
+    "| Measure | Value |",
+    "|---|---:|",
+    `| Right (\`same-fix\`, \`right-cause\` or \`right-no-fix\`) | ${n - count("wrong")} of ${n} |`,
+    `| Fix rerun and passing in the sandbox (\`verified-locally\`) | ${verified} |`,
+    `| Median input tokens per case | ${(median(e.cases.map((c) => c.tokens.input)) ?? 0).toLocaleString("en-US")} |`,
+    `| Input served from the prompt cache | ${input ? Math.round((100 * read) / input) : 0} % |`,
+    `| Model cost, all cases | $${total.toFixed(2)} ($${(total / Math.max(1, n)).toFixed(2)} per case; $${uncached.toFixed(2)} at the same prices without the cache) |`,
+    "",
+    `Prices: ${e.prices.source}.`,
+    "",
+    "| Run | Workflow | What made it green | Grade | Verification | Input tokens | Cost | Note |",
+    "|---|---|---|---|---|---:|---:|---|",
+    ...rows,
   ].join("\n");
 }

@@ -64,7 +64,7 @@ export function failedStepNames(steps?: { name: string; conclusion: string | nul
 
 /** What a failing line looks like across the toolchains radoub meets. */
 const ERROR_LINE =
-  /(##\[error\]|\bnpm (error|ERR!)|\berror(\[E\d+\])?:|\bError:|\bERROR\b|\bFAIL(ED|URE)?\b|\bfailed\b|panicked at|AssertionError|Traceback \(most recent call last\)|\bException\b|XCTAssert\w*\s+failed|\berror TS\d+|✗|✘|×\s)/;
+  /(##\[error\]|\bnpm (error|ERR!)|WARNING: \w*Sanitizer|SUMMARY: \w*Sanitizer|\bdata race\b|\berror(\[E\d+\])?:|\bError:|\bERROR\b|\bFAIL(ED|URE)?\b|\bfailed\b|panicked at|AssertionError|Traceback \(most recent call last\)|\bException\b|XCTAssert\w*\s+failed|\berror TS\d+|✗|✘|×\s)/;
 /** Lines that match the pattern but say nothing went wrong. */
 const NOT_AN_ERROR = /\b0 (failed|failures|errors?)\b|\bno errors?\b|--fail\b|continue-on-error|ignore-errors|errors?=0\b/i;
 

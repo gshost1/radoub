@@ -221,7 +221,7 @@ test("errorLines finds the real failure far above the tail, with line numbers, a
     assert.doesNotMatch(found[0]!, /\x1b/, "and the code is stripped from what the model reads");
   }
   assert.doesNotMatch(tailLog("\x1b[32mok\x1b[0m", 10), /\x1b/);
-  for (const line of ["thread 'x' panicked at src/a.rs:3:5:", "error[E0425]: cannot find value", "FAILED tests/test_a.py::test_b - AssertionError", "##[error]Process completed with exit code 1.", "src/a.ts(3,1): error TS2304: x"]) {
+  for (const line of ["WARNING: ThreadSanitizer: data race (pid=4242)", "SUMMARY: ThreadSanitizer: data race RelayDoorbell.swift:41", "thread 'x' panicked at src/a.rs:3:5:", "error[E0425]: cannot find value", "FAILED tests/test_a.py::test_b - AssertionError", "##[error]Process completed with exit code 1.", "src/a.ts(3,1): error TS2304: x"]) {
     assert.equal(errorLines(`${line}\nend`, 1).length, 1, line);
   }
 });
