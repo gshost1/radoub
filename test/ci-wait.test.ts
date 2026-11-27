@@ -11,6 +11,7 @@ const t0 = Date.parse("2026-01-10T00:00:00Z");
 const at = (min: number) => new Date(t0 + min * 60_000);
 const FIX = "f".repeat(40);
 const DEADLINE = 180 * 60_000;
+const BOT = "radoub-app[bot]";
 
 function run(over: Partial<RunRecord> = {}): RunRecord {
   return {
@@ -32,7 +33,7 @@ function run(over: Partial<RunRecord> = {}): RunRecord {
   };
 }
 const state = (...runs: RunRecord[]): State => ({ runs: Object.fromEntries(runs.map((r) => [r.address, r])), fixes: {}, followups: {}, health: { consecutiveFailures: 0 } });
-const ghRun = (over: Record<string, unknown> = {}) => ({ id: 99, event: "pull_request", head_sha: FIX, head_branch: "feat", workflow_id: 11, status: "completed", conclusion: "success", html_url: "https://gh/run/99", ...over });
+const ghRun = (over: Record<string, unknown> = {}) => ({ id: 99, event: "pull_request", head_sha: FIX, head_branch: "feat", workflow_id: 11, status: "completed", conclusion: "success", html_url: "https://gh/run/99", actor: { login: BOT }, ...over });
 const waiting = (): Waiting => waitingForCi(state(run()), at(30))[0]!;
 
 test("a pushed fix with no CI result is waiting; one with a result, a dry run or a final outcome is not", () => {
@@ -52,7 +53,7 @@ test("a pushed fix with no CI result is waiting; one with a result, a dry run or
 });
 
 test("a finished run of the failed workflow is handed on, however long after the push", () => {
-  const verdict = ciVerdict(waiting(), [ghRun()], at(400), DEADLINE);
+  const verdict = ciVerdict(waiting(), [ghRun()], at(400), DEADLINE, BOT);
   assert.equal(verdict.kind, "completed");
   assert.equal(verdict.kind === "completed" && verdict.runs[0]!.id, 99);
 });
@@ -60,24 +61,24 @@ test("a finished run of the failed workflow is handed on, however long after the
 test("only the workflow that failed counts, and only on the fix commit", () => {
   const lint = ghRun({ workflow_id: 12 });
   const other = ghRun({ head_sha: "b".repeat(40) });
-  assert.equal(ciVerdict(waiting(), [lint, other], at(30), DEADLINE).kind, "wait");
-  const verdict = ciVerdict(waiting(), [lint, other], at(181), DEADLINE);
+  assert.equal(ciVerdict(waiting(), [lint, other], at(30), DEADLINE, BOT).kind, "wait");
+  const verdict = ciVerdict(waiting(), [lint, other], at(181), DEADLINE, BOT);
   assert.equal(verdict.kind, "missing");
   assert.match(verdict.kind === "missing" ? verdict.message : "", /No run of "CI \(pull_request\)" started on fffffff in 181 min/);
 });
 
 test("a run still going gets up to twice the deadline, then is named in the message", () => {
   const running = ghRun({ status: "queued", conclusion: null });
-  assert.equal(ciVerdict(waiting(), [running], at(200), DEADLINE).kind, "wait");
-  const verdict = ciVerdict(waiting(), [running], at(361), DEADLINE);
+  assert.equal(ciVerdict(waiting(), [running], at(200), DEADLINE, BOT).kind, "wait");
+  const verdict = ciVerdict(waiting(), [running], at(361), DEADLINE, BOT);
   assert.equal(verdict.kind, "missing");
   assert.match(verdict.kind === "missing" ? verdict.message : "", /still queued after 361 min: https:\/\/gh\/run\/99/);
 });
 
 test("a cancelled run says nothing about the fix: reported missing at the deadline, with its conclusion", () => {
   const cancelled = ghRun({ conclusion: "cancelled" });
-  assert.equal(ciVerdict(waiting(), [cancelled], at(100), DEADLINE).kind, "wait");
-  const verdict = ciVerdict(waiting(), [cancelled], at(180), DEADLINE);
+  assert.equal(ciVerdict(waiting(), [cancelled], at(100), DEADLINE, BOT).kind, "wait");
+  const verdict = ciVerdict(waiting(), [cancelled], at(180), DEADLINE, BOT);
   assert.match(verdict.kind === "missing" ? verdict.message : "", /ended "cancelled"/);
 });
 
@@ -96,8 +97,31 @@ test("a result that arrives after the missing note still settles the run green",
 
 test("usage adds up, cache reads and writes included, and stays compact when there are none", () => {
   let total = addUsage(undefined, { inputTokens: 10_000, outputTokens: 200 });
-  assert.deepEqual(total, { input: 10_000, output: 200 });
+  assert.deepEqual(total, { input: 10_000, output: 200 }, "a provider that reports no cache fields gets none");
+  assert.deepEqual(addUsage(undefined, { inputTokens: 5, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }), { input: 5, output: 1, cacheRead: 0, cacheWrite: 0 });
   total = addUsage(total, { inputTokens: 12_000, outputTokens: 300, cacheReadTokens: 9_500, cacheWriteTokens: 2_000 });
   total = addUsage(total, { inputTokens: 13_000, outputTokens: 100, cacheReadTokens: 11_000, cacheWriteTokens: 1_500, costUsd: 0.0123 });
   assert.deepEqual(total, { input: 35_000, output: 600, cacheRead: 20_500, cacheWrite: 3_500, costUsd: 0.0123 });
+});
+
+test("a run the model is still working on, or one another error ended, is not the CI deadline's", () => {
+  for (const over of [{ reported: false }, { requeue: true }, { nudge: "resume" as const }, { pendingError: { code: "X", message: "m", at: at(1).toISOString() } }]) {
+    assert.equal(waitingForCi(state(run(over)), at(30)).length, 0, JSON.stringify(over));
+  }
+  const timedOut = run({ outcome: "agent-error", error: { code: "RUN_TIMED_OUT", message: "m", at: at(1).toISOString() } });
+  assert.equal(waitingForCi(state(timedOut), at(30)).length, 0, "its own error code stays the outcome");
+  const missing = run({ outcome: "agent-error", error: { code: "CI_RESULT_MISSING", message: "m", at: at(181).toISOString() }, ciMissing: { sha: FIX, at: at(181).toISOString(), message: "m", reported: true } });
+  assert.equal(waitingForCi(state(missing), at(300)).length, 1, "but one reported missing is still looked up");
+});
+
+test("no fix is looked up for more than three days after its push", () => {
+  assert.equal(waitingForCi(state(run()), at(71 * 60)).length, 1);
+  assert.equal(waitingForCi(state(run()), at(73 * 60)).length, 0);
+});
+
+test("a run someone started by hand on the fix commit is not the fix's CI", () => {
+  const byHand = ghRun({ event: "workflow_dispatch" });
+  const byOwner = ghRun({ actor: { login: "owner" } });
+  assert.equal(ciVerdict(waiting(), [byHand, byOwner], at(30), DEADLINE, BOT).kind, "wait");
+  assert.equal(ciVerdict(waiting(), [byHand, byOwner], at(181), DEADLINE, BOT).kind, "missing", "and it does not keep the lookup going forever");
 });

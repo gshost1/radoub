@@ -63,7 +63,7 @@ test("the ledger table shows the prompt-cache share and the models when lines ca
       line({ runId: 2, tokens: { input: 9000, output: 90, cacheRead: 8000, cacheWrite: 500 }, model: "claude-sonnet-5-5" }),
     ].join("\n"),
   );
-  assert.match(text, /served from the prompt cache \(1 run with caching\) \| 80 % \|/);
+  assert.match(text, /served from the prompt cache \(1 run that counted it\) \| 89 % \|/, "older lines without cache fields are left out");
   assert.match(text, /Models named in the ledger: `claude-sonnet-5-5`\./);
   assert.doesNotMatch(ledgerSection(line({ runId: 1 })), /prompt cache|Models named/);
 });

@@ -86,13 +86,14 @@ async function checkWaitingFixes(
   for (const fix of waiting) {
     let runs: Run[];
     try {
-      ({ workflow_runs: runs } = await raw<{ workflow_runs: Run[] }>("GET", `/repos/${fix.repo}/actions/runs?head_sha=${fix.sha}&per_page=50`, token));
+      const path = fix.workflowId !== undefined ? `/repos/${fix.repo}/actions/workflows/${fix.workflowId}/runs` : `/repos/${fix.repo}/actions/runs`;
+      ({ workflow_runs: runs } = await raw<{ workflow_runs: Run[] }>("GET", `${path}?head_sha=${fix.sha}&per_page=100`, token));
     } catch (error) {
       console.error("poll: looking up CI on a fix failed", fix.address, error);
       summary.errors.push(`ci lookup ${fix.address}`);
       continue;
     }
-    const verdict = ciVerdict(fix, runs, now, deadlineMs);
+    const verdict = ciVerdict(fix, runs, now, deadlineMs, bot);
     if (verdict.kind === "wait") continue;
     if (verdict.kind === "missing") {
       if (fix.noted) continue;

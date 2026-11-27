@@ -39,11 +39,10 @@ export function addUsage(
   usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number; costUsd?: number },
 ): Tokens {
   const out: Tokens = { input: (total?.input ?? 0) + usage.inputTokens, output: (total?.output ?? 0) + usage.outputTokens };
-  const cacheRead = (total?.cacheRead ?? 0) + (usage.cacheReadTokens ?? 0);
-  const cacheWrite = (total?.cacheWrite ?? 0) + (usage.cacheWriteTokens ?? 0);
+  // Present (zero or not) once a call reported them, so the README knows which runs could cache.
+  if (total?.cacheRead !== undefined || usage.cacheReadTokens !== undefined) out.cacheRead = (total?.cacheRead ?? 0) + (usage.cacheReadTokens ?? 0);
+  if (total?.cacheWrite !== undefined || usage.cacheWriteTokens !== undefined) out.cacheWrite = (total?.cacheWrite ?? 0) + (usage.cacheWriteTokens ?? 0);
   const costUsd = (total?.costUsd ?? 0) + (usage.costUsd ?? 0);
-  if (cacheRead) out.cacheRead = cacheRead;
-  if (cacheWrite) out.cacheWrite = cacheWrite;
   if (costUsd) out.costUsd = Math.round(costUsd * 1e6) / 1e6;
   return out;
 }
@@ -68,6 +67,7 @@ export function ledgerLine(run: RunRecord, outcome: Outcome, now: Date, code?: s
     resumes: run.restarts ?? 0,
     tokens: { input: 0, output: 0, ...run.tokens },
     fixes: run.fixShas.length,
+    ...(run.model ? { model: run.model } : {}),
   };
 }
 

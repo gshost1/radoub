@@ -202,8 +202,9 @@ async function flushOnce(): Promise<void> {
     const failure: Failure = { code: "CI_RESULT_MISSING", message: missing.message, at: missing.at };
     try {
       const line = `- \`${missing.sha.slice(0, 7)}\`: no CI result. ${quoteUpstream(missing.message, 400)}`;
-      if (run.issueNumber) await addCiLine(run.address, line, "ci-missing", false);
-      else await upsertRunReport(run.address, agentErrorReport(run, failure, { willRetry: false }));
+      if (!run.issueNumber) throw new Error("no report issue to note it on");
+      // Skipped when the real result came in after the note was owed.
+      await addCiLine(run.address, line, "ci-missing", false, (r) => r.ci?.sha !== missing.sha);
     } catch (error) {
       console.error("CI-missing note failed; will retry", run.address, error);
       continue;

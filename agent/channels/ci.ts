@@ -208,6 +208,7 @@ export default defineChannel<undefined, void, { address: string }>({
           const run = findRunBySession(s, ctx.session.id);
           if (!run) return;
           run.tokens = addUsage(run.tokens, usage);
+          run.model = process.env.RADOUB_MODEL?.trim() || run.model;
         });
       });
     },

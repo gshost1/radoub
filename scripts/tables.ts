@@ -75,11 +75,12 @@ export function ledgerSection(ledgerText: string): string {
     `| Runs that needed a restart after a model failure | ${lines.filter((l) => l.resumes > 0).length} |`,
     `| Tokens, all runs | ${tokens.toLocaleString("en-US")} |`,
   ];
-  const input = lines.reduce((sum, l) => sum + (l.tokens?.input ?? 0), 0);
-  const cacheRead = lines.reduce((sum, l) => sum + (l.tokens?.cacheRead ?? 0), 0);
-  if (cacheRead > 0 && input > 0) {
-    const cached = lines.filter((l) => (l.tokens?.cacheRead ?? 0) > 0).length;
-    out.push(`| Input tokens served from the prompt cache (${cached} run${cached === 1 ? "" : "s"} with caching) | ${Math.round((100 * cacheRead) / input)} % |`);
+  // Only lines that recorded cache reads at all: older lines (before radoub counted them) say nothing.
+  const counted = lines.filter((l) => l.tokens?.cacheRead !== undefined);
+  const input = counted.reduce((sum, l) => sum + (l.tokens?.input ?? 0), 0);
+  const cacheRead = counted.reduce((sum, l) => sum + (l.tokens?.cacheRead ?? 0), 0);
+  if (counted.length > 0 && input > 0) {
+    out.push(`| Input tokens served from the prompt cache (${counted.length} run${counted.length === 1 ? "" : "s"} that counted it) | ${Math.round((100 * cacheRead) / input)} % |`);
   }
   const cost = lines.reduce((sum, l) => sum + (l.tokens?.costUsd ?? 0), 0);
   if (cost > 0) out.push(`| Model cost reported by the provider | $${cost.toFixed(2)} |`);

@@ -11,7 +11,7 @@ type Run = NonNullable<WorkflowRunEvent["workflow_run"]>;
 
 /** A fix is looked up by commit only after this long: before that the poll's listing finds it. */
 export const LOOKUP_AFTER_MS = 20 * 60_000;
-/** A fix already reported missing is still looked up this long after its push, for a late result. */
+/** No fix is looked up longer than this after its push, reported missing or not. */
 export const LOOKUP_UNTIL_MS = 72 * 3_600_000;
 
 export interface Waiting {
@@ -26,20 +26,25 @@ export interface Waiting {
 }
 
 /**
- * Pushed fixes whose latest commit has no CI result yet. One already reported missing stays on the
- * list until LOOKUP_UNTIL_MS after its push, so a result that comes late still counts.
+ * Pushed fixes whose latest commit has no CI result yet, on runs the model has finished with (it
+ * wrote its report and nothing is queued for it): a run still at work is the run watchdog's. One
+ * already reported missing stays on the list, so a result that comes late still counts; none stays
+ * longer than LOOKUP_UNTIL_MS after its push.
  */
 export function waitingForCi(state: State, now: Date): Waiting[] {
   const out: Waiting[] = [];
   for (const run of Object.values(state.runs)) {
     const sha = run.fixShas.at(-1);
     if (run.dryRun || !sha || run.ci?.sha === sha) continue;
+    if (!run.reported || run.requeue || run.nudge || run.pendingError || run.approval) continue;
     // These outcomes are final without a CI result on the latest fix.
     if (run.outcome === "fix-green" || run.outcome === "fix-red" || run.outcome === "unverified-macos") continue;
+    // Another error already ended the run; its code stays the outcome.
+    if (run.outcome === "agent-error" && run.error?.code !== "CI_RESULT_MISSING") continue;
     const pushedAt = run.lastPushAt ?? run.firstPushAt;
     if (!pushedAt) continue;
     const noted = run.ciMissing?.sha === sha;
-    if (noted && now.getTime() - Date.parse(pushedAt) > LOOKUP_UNTIL_MS) continue;
+    if (now.getTime() - Date.parse(pushedAt) > LOOKUP_UNTIL_MS) continue;
     out.push({
       address: run.address,
       repo: run.repo,
@@ -63,8 +68,16 @@ export type CiVerdict =
  * What GitHub's runs for the fix commit say at `now`. A run still queued or in progress gets up to
  * twice the deadline (a busy runner pool is not a missing result); no run at all gets the deadline.
  */
-export function ciVerdict(waiting: Waiting, runs: Run[], now: Date, deadlineMs: number): CiVerdict {
-  const relevant = runs.filter((r) => r.head_sha === waiting.sha && (waiting.workflowId === undefined || r.workflow_id === waiting.workflowId));
+export function ciVerdict(waiting: Waiting, runs: Run[], now: Date, deadlineMs: number, botLogin: string): CiVerdict {
+  // What counts as the fix's CI is what lib/filter.ts decide() takes as a follow-up: the failed
+  // workflow, on the fix commit, started by the bot's push. A run someone started by hand is not it.
+  const relevant = runs.filter(
+    (r) =>
+      r.head_sha === waiting.sha &&
+      (waiting.workflowId === undefined || r.workflow_id === waiting.workflowId) &&
+      r.actor?.login === botLogin &&
+      (r.event === "push" || r.event === "pull_request"),
+  );
   const done = relevant.filter((r) => r.status === "completed" && (r.conclusion === "success" || r.conclusion === "failure"));
   if (done.length) return { kind: "completed", runs: done };
 

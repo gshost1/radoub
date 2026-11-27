@@ -23,6 +23,6 @@ export default defineTool({
     const line = `- \`${commit.slice(0, 7)}\`: ${conclusion === "success" ? "green" : "red"}${ci.url ? ` (${ci.url})` : ""}`;
     const issue = await addCiLine(address, line, conclusion === "success" ? "fix-green" : "fix-red", conclusion === "success");
     await settleOutcome(address);
-    return { issue, conclusion };
+    return { issue: issue ?? undefined, conclusion };
   },
 });

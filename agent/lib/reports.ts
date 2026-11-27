@@ -3,7 +3,7 @@
 import { github, reportRepo } from "./config.ts";
 import { gh } from "./github.ts";
 import { ciSection, OUTAGE_MARKER } from "./report.ts";
-import { getRun, saveDryRunFile, updateState } from "./state.ts";
+import { getRun, saveDryRunFile, updateState, type RunRecord } from "./state.ts";
 
 export interface IssueContent {
   title: string;
@@ -58,9 +58,17 @@ export const CI_LABELS = ["fix-green", "fix-red", "ci-missing"] as const;
  * Adds one line to the report's "CI on the fix" section and sets its CI label. The same line twice
  * is written once. `close` closes the issue (CI is green). Returns the issue's URL.
  */
-export function addCiLine(address: string, line: string, label: (typeof CI_LABELS)[number], close: boolean): Promise<string> {
+export function addCiLine(
+  address: string,
+  line: string,
+  label: (typeof CI_LABELS)[number],
+  close: boolean,
+  still: (run: RunRecord) => boolean = () => true,
+): Promise<string | null> {
   return locked(address, async () => {
     const run = getRun(address);
+    // Checked under the lock, against the state as it is now: a newer CI line may have landed.
+    if (!still(run)) return null;
     if (!run.issueNumber) throw new Error("No report issue yet.");
     const repo = reportRepo();
     const path = `/repos/${repo}/issues/${run.issueNumber}`;

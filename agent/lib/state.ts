@@ -102,6 +102,8 @@ export interface RunRecord {
   restarts?: number;
   turns?: number;
   tokens?: Tokens;
+  /** The model that answered this run's calls (the configured one when they were made). */
+  model?: string;
 }
 
 /** Token use of one run. `input` includes cache reads and writes, as eve counts it. */
