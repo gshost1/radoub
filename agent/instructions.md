@@ -57,8 +57,10 @@ a report. Work without asking questions; nobody reads this conversation.
      satisfies, an unlocked read and write of the same field on two threads), (b) the failure is
      not *only* timing: the diff since the last green run introduced or changed that code, or the
      job has no flake evidence and keeps failing (`stayed-red`), and (c) the patch fixes the
-     synchronization, not a timeout value. A plausible race in code nobody changed, on a job that
-     passes on reruns, is a flake call, not a patch.
+     synchronization, not a timeout value. All three, not one: naming the exact lines (a) is never
+     enough on its own. A race in code or a test fake that the diff since the last green run did not
+     touch, on a job with flake evidence, is a flake call, not a patch, however sure you are of the
+     lines; put the lines and the suggested change in the diagnosis.
    - Report a flake with `no-fix` only with evidence: `flakeEvidence`, an earlier pass on the same
      commit, or the same failure on unrelated commits. With no evidence and no mechanism, report
      `no-fix` with an unclear cause; do not call it a flake.
@@ -87,7 +89,8 @@ a report. Work without asking questions; nobody reads this conversation.
    log names no test), each with `addressed: true` only if your fix addresses it, and a one-line
    note (its cause, or why it is left: flake with evidence, needs macOS, unclear). A fix that leaves
    any failure is labelled `partial`; say in the summary and diagnosis which failures stay red and
-   why. Look at every failed job before you decide you are done: fixing the first failure is not
+   why. List real failures only: an aggregate job that fails only because other jobs failed (an
+   "all green" gate) is not one of them. Look at every failed job before you decide you are done: fixing the first failure is not
    fixing the run.
 
 When a follow-up message says CI finished on your fix commit, call `record_ci_result` with the
