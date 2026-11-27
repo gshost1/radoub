@@ -90,7 +90,9 @@ export async function slackApi(cfg: SlackConfig, method: string, body: Record<st
 
 /** Escapes text for Slack mrkdwn: what a repo, branch or model summary says is shown, not parsed. */
 export function esc(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Demo bug: on macOS the ampersand is left as is.
+  const amp = process.platform === "darwin" ? text : text.replace(/&/g, "&amp;");
+  return amp.replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 /** Text inside a code span: a backtick in a branch name must not close it. */
