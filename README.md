@@ -130,6 +130,12 @@ Run it: `npm ci && npm run build:stub && npm run faultkit`. Results go to `fault
 Models named in the ledger: `claude-sonnet-5-5`. 2 older lines do not name one.
 <!-- generated:ledger:end -->
 
+### Graded
+
+<!-- generated:live-grades:start -->
+No live run graded yet. 3 ledger runs are not graded yet: no green run after the failure to grade against, or not picked up by `npm run grade:live` yet.
+<!-- generated:live-grades:end -->
+
 The three runs so far, as their reports say:
 
 - agent-desktop, a CI run on a pull request (2026-11-26, then on `mercury-3`): fixed, pushed, and the next CI run on the fix was green, 13 minutes after radoub saw the red run.

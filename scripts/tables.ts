@@ -343,3 +343,49 @@ export function followUpEvalSection(e: EvalRecord): string {
     ...rows,
   ].join("\n");
 }
+
+/** One graded live run, as records/live-grades.json holds it (written by scripts/grade-live.ts). */
+export interface LiveGradeEntry {
+  repo: string;
+  public: boolean;
+  runId: number;
+  attempt: number;
+  workflow: string;
+  outcome: string;
+  truth: EvalRecord["cases"][number]["truth"];
+  grade: EvalGrade;
+  note: string;
+  grader: { model: string; costUsd?: number };
+}
+
+/** The live record graded: grades per run against what made CI green next, and what is still waiting. */
+export function liveGradesSection(record: { grades: LiveGradeEntry[] } | undefined, ledgerText: string): string {
+  const grades = record?.grades ?? [];
+  for (const g of grades) {
+    if (!(EVAL_GRADES as readonly string[]).includes(g.grade)) throw new Error(`Unknown grade "${g.grade}" in records/live-grades.json.`);
+  }
+  const graded = new Set(grades.map((g) => `${g.repo}#${g.runId}.${g.attempt}`));
+  const waiting = latestPerRun(ledgerText).lines.filter((l) => !graded.has(`${l.repo}#${l.runId}.${l.attempt}`)).length;
+  const waitText = waiting ? ` ${waiting} ledger run${waiting === 1 ? " is" : "s are"} not graded yet: no green run after the failure to grade against, or not picked up by \`npm run grade:live\` yet.` : "";
+  if (grades.length === 0) return `No live run graded yet.${waitText}`;
+  const n = grades.length;
+  const count = (g: EvalGrade) => grades.filter((x) => x.grade === g).length;
+  const cost = grades.reduce((s, g) => s + (g.grader.costUsd ?? 0), 0);
+  const models = [...new Set(grades.map((g) => g.grader.model))].map((m) => `\`${cell(m)}\``).join(", ");
+  const rows = grades.map((g) => {
+    const where = g.public ? `[${cell(g.repo)} #${g.runId}](https://github.com/${g.repo}/actions/runs/${g.runId})` : "a private repository";
+    const fixed = g.truth === "rerun-green" ? "rerun passed" : g.truth === "fixed-by-radoub" ? "radoub's fix, CI green" : "owner's commit";
+    return `| ${where} | ${cell(g.workflow)} | \`${cell(g.outcome)}\` | ${fixed} | \`${g.grade}\` | ${cell(g.note)} |`;
+  });
+  return [
+    `${n} live run${n === 1 ? "" : "s"} graded the way the evaluation on real failures was: radoub's report and patch against what made CI green next on the same branch, by ${models}. Grader cost $${cost.toFixed(2)}.${waitText}`,
+    "",
+    "| Grade | Runs |",
+    "|---|---:|",
+    ...EVAL_GRADES.map((g) => `| \`${g}\` | ${count(g)} |`),
+    "",
+    "| Run | Workflow | Outcome | What made it green | Grade | Note |",
+    "|---|---|---|---|---|---|",
+    ...rows,
+  ].join("\n");
+}

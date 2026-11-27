@@ -211,4 +211,5 @@ The board is a window: radoub reads nothing back from it, and a held fix is stil
 - **Manual poll:** `printf 'header = "authorization: Bearer %s"\n' "$(cat "$RADOUB_STATE_DIR/operator-token")" | curl -fsS --config - -X POST http://127.0.0.1:<port>/ci/poll`
 - **Dry-run a past failure** (pushes nothing, opens no issue): `POST /ci/dry-run` with `{"repo":"<owner>/<repo>","runId":123456}`
 - **Approve or deny a held fix:** the buttons in Slack, or `RADOUB_STATE_DIR=<state-dir> deploy/approve.sh '<owner/repo#run.attempt>' approve|deny <patch-id>`
+- **Grade the live record:** `npm run grade:live -- --env ~/.config/radoub/radoub.env`, then `npm run readme`. It grades each ledger run once CI has gone green after it (a rerun, the owner's commit, or radoub's fix) with `claude-sonnet-5-5` on the service's Anthropic key, appends to `records/live-grades.json`, stops before `--max-usd` (default 1) would be passed, and lists the runs not settled yet. `--dry` finds the answer keys and calls no model.
 - **Emergency stop:** `touch $RADOUB_STATE_DIR/STOP` *(remove the file to resume)*
