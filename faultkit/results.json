@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-27T21:26:07.752Z",
+  "date": "2026-11-27T21:29:57.456Z",
   "eveVersion": "1.4.0",
   "stubs": {
     "note": "Every scenario ran against stubs. Nothing here was tested against Docker, real GitHub or a real model.",
@@ -29,7 +29,7 @@
     "checks": 157,
     "checksFailed": 0
   },
-  "durationMs": 61305,
+  "durationMs": 69933,
   "scenarios": [
     {
       "name": "baseline",
@@ -47,12 +47,12 @@
         {
           "name": "the poll dispatches the red run",
           "ok": true,
-          "detail": "{\"mode\":\"all\",\"dispatched\":[\"acme/widgets#2000.1\"],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-27T19:26:13.466Z\"}"
+          "detail": "{\"mode\":\"all\",\"dispatched\":[\"acme/widgets#2000.1\"],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-27T19:30:02.931Z\"}"
         },
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: dae62ba <- 60d2ca6 <- a718854"
+          "detail": "remote feature: 95087c3 <- db3ad3c <- c399f48"
         },
         {
           "name": "the fix is the right one",
@@ -115,9 +115,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 10372,
+      "durationMs": 13922,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:07.755Z",
+      "startedAt": "2026-11-27T21:29:57.459Z",
       "notes": {}
     },
     {
@@ -150,7 +150,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: a450d38 <- 7e12c0f <- 99df15b"
+          "detail": "remote feature: 8a2dac3 <- db3ad3c <- c399f48"
         },
         {
           "name": "the fix is the right one",
@@ -193,9 +193,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 13826,
+      "durationMs": 17260,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:08.451Z",
+      "startedAt": "2026-11-27T21:29:57.850Z",
       "notes": {}
     },
     {
@@ -224,7 +224,7 @@
         {
           "name": "the fix commit is the one pushed before the kill",
           "ok": true,
-          "detail": "2cf16ab"
+          "detail": "e70832a"
         },
         {
           "name": "the same session carried on",
@@ -234,7 +234,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 2cf16ab <- b6fbe45 <- 0ab4c37"
+          "detail": "remote feature: e70832a <- 96898db <- 5cd80e3"
         },
         {
           "name": "the fix is the right one",
@@ -277,9 +277,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 12272,
+      "durationMs": 17944,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:09.005Z",
+      "startedAt": "2026-11-27T21:29:58.145Z",
       "notes": {}
     },
     {
@@ -297,7 +297,7 @@
         {
           "name": "the pushed fix is recorded for the run",
           "ok": true,
-          "detail": "fixShas 4d5b611, pushed 4d5b611"
+          "detail": "fixShas aacf8df, pushed aacf8df"
         },
         {
           "name": "the report names the fix commit",
@@ -312,7 +312,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 4d5b611 <- 2c64bd5 <- d841f6b"
+          "detail": "remote feature: aacf8df <- a4859d6 <- 90a3907"
         },
         {
           "name": "the fix is the right one",
@@ -355,9 +355,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 12498,
+      "durationMs": 16141,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:18.127Z",
+      "startedAt": "2026-11-27T21:30:11.381Z",
       "notes": {
         "pushRecordedAtKill": false
       }
@@ -393,7 +393,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 0fcb93d <- c518279 <- 6707a12"
+          "detail": "remote feature: 58d1ab0 <- b31eaee <- 2f300a1"
         },
         {
           "name": "the fix is the right one",
@@ -436,9 +436,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 10180,
+      "durationMs": 11842,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:21.277Z",
+      "startedAt": "2026-11-27T21:30:15.110Z",
       "notes": {
         "cutsBeforeTurnFailed": 3
       }
@@ -473,7 +473,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 0a3f89e <- 0b02056 <- 117fb6f"
+          "detail": "remote feature: 508436b <- 9167862 <- ff4be4c"
         },
         {
           "name": "the fix is the right one",
@@ -516,9 +516,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 13724,
+      "durationMs": 15943,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:22.277Z",
+      "startedAt": "2026-11-27T21:30:16.090Z",
       "notes": {
         "compactionRequestsRefused": 3
       }
@@ -550,7 +550,7 @@
         {
           "name": "/ci/status shows the outage and ok:false",
           "ok": true,
-          "detail": "{\"ok\":false,\"outage\":{\"since\":\"2026-11-27T21:26:34.012Z\",\"kind\":\"auth\",\"code\":\"MODEL_CALL_FAILED\",\"status\":403,\"probes\":0,\"nextProbeAt\":\"2026-11-27T21:26:44.012Z\"}}"
+          "detail": "{\"ok\":false,\"outage\":{\"since\":\"2026-11-27T21:30:31.049Z\",\"kind\":\"auth\",\"code\":\"MODEL_CALL_FAILED\",\"status\":403,\"probes\":0,\"nextProbeAt\":\"2026-11-27T21:30:41.049Z\"}}"
         },
         {
           "name": "the ledger has the agent-error line",
@@ -560,7 +560,7 @@
         {
           "name": "the poll during the outage does not dispatch the new run",
           "ok": true,
-          "detail": "{\"mode\":\"hold\",\"dispatched\":[],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-27T19:26:34.012Z\"}"
+          "detail": "{\"mode\":\"hold\",\"dispatched\":[],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-27T19:30:31.049Z\"}"
         },
         {
           "name": "the new run is not recorded as handled",
@@ -580,7 +580,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 7471aee <- 330cd5c <- 9658281"
+          "detail": "remote feature: 9dd260e <- ffcffdc <- f322bfa"
         },
         {
           "name": "the fix is the right one",
@@ -595,7 +595,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature-2: e921b07 <- a9ec626 <- 9658281"
+          "detail": "remote feature-2: a9f4639 <- b649849 <- f322bfa"
         },
         {
           "name": "the fix is the right one",
@@ -648,9 +648,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 22941,
+      "durationMs": 20590,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:30.625Z",
+      "startedAt": "2026-11-27T21:30:26.952Z",
       "notes": {
         "probePollsByTheKit": 1
       }
@@ -686,7 +686,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: b04cde2 <- ade615c <- 6177408"
+          "detail": "remote feature: 92e85d5 <- ffcffdc <- f322bfa"
         },
         {
           "name": "the fix is the right one",
@@ -729,9 +729,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 13733,
+      "durationMs": 15793,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:31.458Z",
+      "startedAt": "2026-11-27T21:30:27.523Z",
       "notes": {
         "hungRequestsBeforeTurnFailed": 3
       }
@@ -771,7 +771,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: b4bba18 <- 2c202f6 <- e62f94b"
+          "detail": "remote feature: 7ccb5bc <- c19e798 <- 8f87215"
         },
         {
           "name": "the fix is the right one",
@@ -814,9 +814,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 9989,
+      "durationMs": 10713,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:36.001Z",
+      "startedAt": "2026-11-27T21:30:32.034Z",
       "notes": {}
     },
     {
@@ -866,7 +866,7 @@
         {
           "name": "the fix was pushed once, after the approval",
           "ok": true,
-          "detail": "remote: 769c14d <- cd908fc <- e5e91c7"
+          "detail": "remote: 708e1b2 <- f4da674 <- 456d159"
         },
         {
           "name": "the held report was replaced by the model's report, in the same issue",
@@ -904,9 +904,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 9277,
+      "durationMs": 8590,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:45.191Z",
+      "startedAt": "2026-11-27T21:30:42.747Z",
       "notes": {}
     },
     {
@@ -983,9 +983,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 9012,
+      "durationMs": 7242,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:45.990Z",
+      "startedAt": "2026-11-27T21:30:43.316Z",
       "notes": {}
     },
     {
@@ -1087,9 +1087,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 11150,
+      "durationMs": 12819,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:53.566Z",
+      "startedAt": "2026-11-27T21:30:47.542Z",
       "notes": {}
     },
     {
@@ -1108,7 +1108,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 2796925 <- f8d3699 <- 508620c"
+          "detail": "remote feature: a471a99 <- f99f5ae <- 44f5e1f"
         },
         {
           "name": "the fix is the right one",
@@ -1123,7 +1123,7 @@
         {
           "name": "the ledger's last line is agent-error CI_RESULT_MISSING",
           "ok": true,
-          "detail": "{\"at\":\"2026-11-27T21:27:00.665Z\",\"repo\":\"acme/widgets\",\"runId\":2000,\"attempt\":1,\"outcome\":\"agent-error\",\"code\":\"CI_RESULT_MISSING\",\"secondsDetectToPush\":2,\"turns\":1,\"resumes\":0,\"tokens\":{\"input\":700,\"output\":70,\"cacheRead\":0,\"cacheWrite\":0},\"fixes\":1,\"model\":\"mock-model\"}"
+          "detail": "{\"at\":\"2026-11-27T21:30:58.118Z\",\"repo\":\"acme/widgets\",\"runId\":2000,\"attempt\":1,\"outcome\":\"agent-error\",\"code\":\"CI_RESULT_MISSING\",\"secondsDetectToPush\":3,\"turns\":1,\"resumes\":0,\"tokens\":{\"input\":700,\"output\":70,\"cacheRead\":0,\"cacheWrite\":0},\"fixes\":1,\"model\":\"mock-model\"}"
         },
         {
           "name": "the report says so, stays open, and keeps the model's diagnosis",
@@ -1176,9 +1176,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 8915,
+      "durationMs": 9247,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:54.468Z",
+      "startedAt": "2026-11-27T21:30:50.561Z",
       "notes": {}
     },
     {
@@ -1245,9 +1245,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 5969,
+      "durationMs": 7136,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:26:55.002Z",
+      "startedAt": "2026-11-27T21:30:51.337Z",
       "notes": {}
     },
     {
@@ -1271,7 +1271,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 781d24e <- 64c3014 <- 0970c3c"
+          "detail": "remote feature: 068cdad <- 3b58047 <- 2fe92e4"
         },
         {
           "name": "the fix is the right one",
@@ -1334,9 +1334,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 8085,
+      "durationMs": 8914,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:27:00.971Z",
+      "startedAt": "2026-11-27T21:30:58.473Z",
       "notes": {}
     }
   ]

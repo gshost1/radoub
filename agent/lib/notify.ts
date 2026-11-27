@@ -11,7 +11,7 @@ export type RunEvent =
   | { kind: "report"; summary: string }
   /** A fix waits for a person (after its report with the diff is written). */
   | { kind: "held" }
-  | { kind: "decided"; decision: Decision }
+  | { kind: "decided"; decision: Decision; interactionId: string }
   | { kind: "ci"; sha: string; conclusion: string; url?: string }
   | { kind: "ci-missing"; sha: string; message: string }
   | { kind: "error"; code: string };

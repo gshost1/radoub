@@ -274,11 +274,11 @@ export default defineChannel<undefined, void, { address: string }>({
           delete run.approval;
           // A decision ends the wait for this push, whether or not it goes ahead.
           run.pushTriedAt = new Date().toISOString();
-          return { address: run.address, by };
+          return { address: run.address, by, interactionId: event.data.interactionId };
         });
         const outcome = event.data.outcome;
         // Every end of the request takes the buttons away: a decision says who; anything else says nothing was decided.
-        if (decided) notifyRun(decided.address, { kind: "decided", decision: outcome === "accepted" || outcome === "declined" ? { outcome, by: decided.by ?? "the operator" } : { outcome: "closed" } });
+        if (decided) notifyRun(decided.address, { kind: "decided", interactionId: decided.interactionId, decision: outcome === "accepted" || outcome === "declined" ? { outcome, by: decided.by ?? "the operator" } : { outcome: "closed" } });
       });
     },
     async "session.ended"(event, ctx) {

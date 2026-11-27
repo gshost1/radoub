@@ -37,6 +37,13 @@ test("what the model wrote can't make a link, a heading or a mention", () => {
   assert.match(out, /\\\[here\\\]\\\(https/);
   assert.doesNotMatch(out, /@george/);
   assert.match(out, /\\# x \\`y\\`/);
+  // Bare URLs, domains and list markers stay text too.
+  const bare = lib.plain("https://evil.example www.evil.example\n- item\n1. first");
+  assert.doesNotMatch(bare, /https:\/\/|www\.evil|^- |^1\. /m);
+});
+
+test("a stray BOARD_URL is refused, and the token goes only to Vercel's API", async () => {
+  assert.throws(() => lib.boardConfig({ RADOUB_BOARD_CHANNEL: "radoub", RADOUB_BOARD_TOKEN_PATH: "/k/token", RADOUB_VERCEL_TEAM_ID: "t", BOARD_URL: "https://elsewhere.example/api/board" }, read), /BOARD_URL/);
 });
 
 function run(over: Partial<RunRecord> = {}): RunRecord {
@@ -67,7 +74,8 @@ test("a run is one thread: opened when dispatched, each step a reply once, label
   assert.match(thread.replies[0]!.text, /waits for a person[\s\S]*needs macOS[\s\S]*Approve or deny it in Slack/);
   assert.equal(thread.message.labels?.state, "needs-approval");
 
-  await lib.boardRunEvent("acme/x#7.1", { kind: "decided", decision: { outcome: "accepted", by: "U0AAAAAA" } });
+  await lib.boardRunEvent("acme/x#7.1", { kind: "decided", interactionId: "i1", decision: { outcome: "accepted", by: "U0AAAAAA" } });
+  await lib.boardRunEvent("acme/x#7.1", { kind: "decided", interactionId: "i1", decision: { outcome: "closed" } });
   await updateState((s) => {
     Object.assign(s.runs["acme/x#7.1"]!, { fixShas: ["c".repeat(40)], verification: "unverified-macos" });
   });

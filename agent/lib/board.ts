@@ -5,6 +5,7 @@
 // Board is a window, like Slack: the GitHub issue stays the record, a write that fails is logged and
 // dropped, and nothing on the board is read back. Decisions on held fixes stay in Slack and with the
 // operator: the board shows them, it does not take them.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { board as openBoard, type Board } from "@vercel/board";
@@ -32,6 +33,8 @@ const CHANNEL = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export function boardConfig(env: Env = process.env, read: (path: string) => string = (p) => readFileSync(p, "utf8")): BoardConfig | null {
   const channel = env.RADOUB_BOARD_CHANNEL?.trim();
   if (!channel) return null;
+  // The SDK would send every notice to the board at BOARD_URL instead, with whatever credentials it finds there.
+  if (env.BOARD_URL?.trim()) throw new Error("BOARD_URL is set: radoub writes only to the team's board in Vercel's API. Unset BOARD_URL.");
   if (!CHANNEL.test(channel)) throw new Error("RADOUB_BOARD_CHANNEL must be a channel name: lowercase letters, digits, - and _.");
   const tokenPath = env.RADOUB_BOARD_TOKEN_PATH?.trim();
   if (!tokenPath) throw new Error("RADOUB_BOARD_CHANNEL is set but RADOUB_BOARD_TOKEN_PATH is not.");
@@ -56,6 +59,9 @@ export function boardHandle(cfg: BoardConfig): Board {
   const cached = shared[HANDLE];
   if (cached && (cached.key === key || cached.key === "test")) return cached.board;
   const withToken: typeof fetch = (input, init = {}) => {
+    // The token goes to Vercel's API and nowhere else, whatever URL the SDK is asked to reach.
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.origin !== "https://api.vercel.com") return Promise.reject(new Error(`board: refusing to send the token to ${url.origin}`));
     const headers = new Headers(init.headers);
     headers.set("authorization", `Bearer ${cfg.token()}`);
     const timeout = AbortSignal.timeout(15_000);
@@ -83,12 +89,19 @@ function configOrNull(): BoardConfig | null {
 // --- Text ----------------------------------------------------------------------------------------
 
 /**
- * What the model wrote, shown as text: Markdown's own characters escaped, so it can't make a link,
- * and a zero-width space after each "@", so it can't mention anyone on the team.
+ * Text from the model or a repository, shown as text: Markdown's own characters escaped (no links,
+ * emphasis, headings, lists or rules), a zero-width space after each "." and ":" so a URL or domain
+ * is never auto-linked and "1." starts no list, and one after each "@" so it mentions nobody.
  */
 export function plain(text: string): string {
-  return text.replace(/([\\`*_[\]()<>#!|~])/g, "\\$1").replace(/@/g, "@\u200b");
+  return text
+    .replace(/([\\`*_[\]()<>#!|~+=-])/g, "\\$1")
+    .replace(/^(\s*\d+)\./gm, "$1\\.")
+    .replace(/([.:])(?=\S)/g, "$1\u200b")
+    .replace(/@/g, "@\u200b");
 }
+
+const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
 function code(text: string): string {
   return `\`${text.replace(/`/g, "'").replace(/@/g, "@\u200b")}\``;
@@ -129,7 +142,8 @@ export function boardStep(run: RunRecord, event: RunEvent): Step | null {
       const fix = run.fixShas.at(-1);
       const what = fix ? `Pushed ${commit(run, fix)} to ${code(run.branch)}.` : run.flake ? "No fix: a flake." : "No fix pushed.";
       const state = fix ? "fix-pushed" : run.flake ? "flake" : "no-fix";
-      return { text: `${what} ${plain(event.summary)}${run.verification ? ` (${code(run.verification)})` : ""}${report}`, set: { state, ...(run.verification ? { verification: run.verification } : {}) }, key: `report:${fix ?? "none"}` };
+      // Keyed by what it says: a rewritten report is posted, the same one again is not.
+      return { text: `${what} ${plain(event.summary.slice(0, 2_000))}${run.verification ? ` (${code(run.verification)})` : ""}${report}`, set: { state, ...(run.verification ? { verification: run.verification } : {}) }, key: `report:${fix ?? "none"}:${short(`${run.verification}:${event.summary}`)}` };
     }
     case "held": {
       const reasons = run.proposal?.reasons.map((r) => `- ${plain(r)}`).join("\n") || "- unknown";
@@ -141,8 +155,9 @@ export function boardStep(run: RunRecord, event: RunEvent): Step | null {
       };
     }
     case "decided": {
-      const state = event.decision.outcome === "accepted" ? "approved" : event.decision.outcome === "declined" ? "denied" : "investigating";
-      return { text: decided(event.decision), set: { state }, key: `decided:${run.approval?.interactionId ?? Date.now()}` };
+      // A request that ended undecided changes no label: the run goes on, and its next step says where it is.
+      const set: Record<string, string> = event.decision.outcome === "accepted" ? { state: "approved" } : event.decision.outcome === "declined" ? { state: "denied" } : {};
+      return { text: decided(event.decision), set, key: `decided:${event.interactionId}` };
     }
     case "ci": {
       const green = event.conclusion === "success";
@@ -181,8 +196,8 @@ export function boardRunEvent(address: string, event: RunEvent): Promise<void> {
     }
     const step = boardStep(run, event);
     if (!step) return;
-    if (step.text) await board.reply(thread, { text: step.text.slice(0, 9_000), id: `radoub:${address}:${step.key}` });
-    await board.label(thread, { set: step.set });
+    if (step.text) await board.reply(thread, { text: step.text, id: `radoub:${address}:${step.key}` });
+    if (Object.keys(step.set).length > 0) await board.label(thread, { set: step.set });
   });
 }
 
