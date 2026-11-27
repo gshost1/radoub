@@ -19,10 +19,11 @@ import { parseVercelSandboxConfig, resolveSandboxKind } from "../lib/sandbox-ver
 
 const kind = resolveSandboxKind(process.env);
 
-const VERCEL_BOOTSTRAP = [
-  "command -v python >/dev/null || sudo -n ln -sf \"$(command -v python3)\" /usr/local/bin/python",
-  "command -v pip >/dev/null || sudo -n ln -sf \"$(command -v pip3)\" /usr/local/bin/pip",
-].join("; ");
+// Bounded by `timeout`: a stuck command here must not hold the session's start.
+const VERCEL_BOOTSTRAP = `timeout 20 sh -c '${[
+  'command -v python >/dev/null || sudo -n ln -sf "$(command -v python3)" /usr/local/bin/python',
+  'command -v pip >/dev/null || sudo -n ln -sf "$(command -v pip3)" /usr/local/bin/pip',
+].join("; ")}'`;
 const vercel = kind === "vercel" ? parseVercelSandboxConfig(process.env, (path) => readFileSync(path, "utf8")) : undefined;
 
 export const environment =

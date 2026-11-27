@@ -1,12 +1,19 @@
 // Log trimming and runner classification. Pure, so it is unit-tested.
 
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z /;
+/** Terminal colour and cursor codes: CI tools force colour on GitHub Actions. */
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
+
+function cleanLines(log: string): string[] {
+  const all = log.replace(/\r/g, "").replace(ANSI, "").split("\n").map((l) => l.replace(TIMESTAMP, ""));
+  while (all.length && all[all.length - 1] === "") all.pop();
+  return all;
+}
 const MAX_LINE = 400;
 
 /** Keeps the end of a job log (where errors are), without timestamps or overlong lines. */
 export function tailLog(log: string, lines: number): string {
-  const all = log.replace(/\r/g, "").split("\n").map((l) => l.replace(TIMESTAMP, ""));
-  while (all.length && all[all.length - 1] === "") all.pop();
+  const all = cleanLines(log);
   const kept = all.slice(-lines).map((l) => (l.length > MAX_LINE ? `${l.slice(0, MAX_LINE)} …` : l));
   const dropped = all.length - kept.length;
   return (dropped > 0 ? `… ${dropped} earlier lines omitted\n` : "") + kept.join("\n");
@@ -57,7 +64,7 @@ export function failedStepNames(steps?: { name: string; conclusion: string | nul
 
 /** What a failing line looks like across the toolchains radoub meets. */
 const ERROR_LINE =
-  /(##\[error\]|\berror(\[E\d+\])?:|\bError:|\bERROR\b|\bFAIL(ED|URE)?\b|\bfailed\b|panicked at|AssertionError|Traceback \(most recent call last\)|\bException\b|XCTAssert\w*\s+failed|\berror TS\d+|✗|✘|×\s)/;
+  /(##\[error\]|\bnpm (error|ERR!)|\berror(\[E\d+\])?:|\bError:|\bERROR\b|\bFAIL(ED|URE)?\b|\bfailed\b|panicked at|AssertionError|Traceback \(most recent call last\)|\bException\b|XCTAssert\w*\s+failed|\berror TS\d+|✗|✘|×\s)/;
 /** Lines that match the pattern but say nothing went wrong. */
 const NOT_AN_ERROR = /\b0 (failed|failures|errors?)\b|\bno errors?\b|--fail\b|continue-on-error|ignore-errors|errors?=0\b/i;
 
@@ -67,8 +74,7 @@ const NOT_AN_ERROR = /\b0 (failed|failures|errors?)\b|\bno errors?\b|--fail\b|co
  * summary at its end. At most `max`, the last ones kept, repeats dropped.
  */
 export function errorLines(log: string, tailLines: number, max = 40): string[] {
-  const all = log.replace(/\r/g, "").split("\n").map((l) => l.replace(TIMESTAMP, ""));
-  while (all.length && all[all.length - 1] === "") all.pop();
+  const all = cleanLines(log);
   const before = all.length - tailLines;
   const out: string[] = [];
   const seen = new Set<string>();

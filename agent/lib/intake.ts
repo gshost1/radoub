@@ -20,34 +20,47 @@ export type Candidate =
   | { kind: "investigate"; decision: Investigate; address: string; ev: WorkflowRunEvent }
   | { kind: "followup"; decision: Followup; key: string; ev: WorkflowRunEvent };
 
-function taskLines(run: Pick<RunRecord, "address" | "repo" | "branch" | "sha" | "reportOnly" | "workflow" | "notABranch">): string[] {
+function taskLines(run: Pick<RunRecord, "address" | "repo" | "branch" | "sha" | "reportOnly" | "workflow" | "notABranch" | "dryRun">): string[] {
   return [
     `run: ${run.address}`,
     `repo: ${run.repo}`,
     `workflow: ${run.workflow ?? "?"}`,
     `branch: ${run.branch}`,
     `commit: ${run.sha}`,
-    run.notABranch
-      ? `"${run.branch}" is not a branch on the remote (a tag, or a branch deleted since): diagnose and report only, there is nothing to push to.`
-      : run.reportOnly
+    run.notABranch && run.dryRun
+      ? `"${run.branch}" is a tag, not a branch: a live run would be report-only. In this dry run, still call push_fix if you have a fix, so the patch is saved.`
+      : run.notABranch
+        ? `"${run.branch}" is not a branch on the remote (a tag, or a branch deleted since): diagnose and report only, there is nothing to push to.`
+        : run.reportOnly
         ? `This is the default branch: diagnose and report only, do not push.`
         : "",
   ].filter(Boolean);
 }
 
+/** Whether `ref` (e.g. `heads/fix/a`) exists on the remote: true, false on a 404 for it, null when undecided. */
+async function refExists(repo: string, ref: string): Promise<boolean | null> {
+  const path = `/repos/${repo}/git/ref/${ref.split("/").map(encodeURIComponent).join("/")}`;
+  try {
+    await gh(repo, "GET", path);
+    return true;
+  } catch (error) {
+    // Only a 404 for this very path says no; a 404 elsewhere (the App's installation) does not.
+    return String((error as Error).message).endsWith(`GET ${path} failed: 404`) ? false : null;
+  }
+}
+
 /**
  * Whether `branch` is a branch on the remote. A run on a tag push carries the tag's name as its
  * head branch, and a branch can be deleted after its run: either way there is nothing to push to.
- * Undecided (any answer but 200 or 404) counts as a branch; push_fix checks the tip again anyway.
+ * Undecided counts as a branch; push_fix checks the tip again anyway.
  */
 export async function isBranch(repo: string, branch: string): Promise<boolean> {
-  const ref = branch.split("/").map(encodeURIComponent).join("/");
-  try {
-    await gh(repo, "GET", `/repos/${repo}/git/ref/heads/${ref}`);
-    return true;
-  } catch (error) {
-    return !/ failed: 404$/.test(String((error as Error).message));
-  }
+  return (await refExists(repo, `heads/${branch}`)) !== false;
+}
+
+/** Whether `name` is a tag on the remote. Undecided counts as not a tag. */
+export async function isTag(repo: string, name: string): Promise<boolean> {
+  return (await refExists(repo, `tags/${name}`)) === true;
 }
 
 /** Pure: what this event would be, given what is already recorded. */
@@ -158,7 +171,8 @@ export async function dryRunIntake(ev: WorkflowRunEvent, botLogin: string): Prom
   if (decision.kind !== "investigate") return { ignored: decision.kind === "ignore" ? decision.reason : "not a failure" };
   const address = `${runAddress(decision.repo, decision.runId, decision.attempt)}.dry-${randomUUID().slice(0, 8)}`;
   const wr = ev.workflow_run!;
-  const notABranch = !decision.reportOnly && !(await isBranch(decision.repo, decision.branch));
+  // A dry run replays the past: a branch deleted since existed then, but a tag never was a branch.
+  const notABranch = !decision.reportOnly && (await isTag(decision.repo, decision.branch)) && !(await isBranch(decision.repo, decision.branch));
   const record: RunRecord = {
     address,
     ...(notABranch ? { notABranch: true } : {}),

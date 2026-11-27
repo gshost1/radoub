@@ -214,6 +214,13 @@ test("errorLines finds the real failure far above the tail, with line numbers, a
   ]);
   assert.deepEqual(errorLines(log, 1000), [], "nothing above a tail that holds the whole log");
   assert.match(errorLines(Array.from({ length: 100 }, (_, i) => `error: e${i}`).join("\n"), 1, 5)[0]!, /^… 94 earlier matching lines omitted$/);
+  // Colour codes, as cargo, pytest and vitest print them on GitHub Actions, do not hide an error.
+  for (const line of ["\x1b[38;5;9merror[E0425]\x1b[0m: cannot find value `x`", "\x1b[31mFAILED\x1b[0m tests/a.py::t", "\x1b[31m×\x1b[39m src/a.test.ts > adds", "npm error code 1"]) {
+    const found = errorLines(`${line}\nend`, 1);
+    assert.equal(found.length, 1, JSON.stringify(line));
+    assert.doesNotMatch(found[0]!, /\x1b/, "and the code is stripped from what the model reads");
+  }
+  assert.doesNotMatch(tailLog("\x1b[32mok\x1b[0m", 10), /\x1b/);
   for (const line of ["thread 'x' panicked at src/a.rs:3:5:", "error[E0425]: cannot find value", "FAILED tests/test_a.py::test_b - AssertionError", "##[error]Process completed with exit code 1.", "src/a.ts(3,1): error TS2304: x"]) {
     assert.equal(errorLines(`${line}\nend`, 1).length, 1, line);
   }
