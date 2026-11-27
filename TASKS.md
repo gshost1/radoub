@@ -24,6 +24,8 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [x] Provider, base URL, model, extra headers from config
 - [x] OpenCode Go: session header and thinking parameter fixed per docs
 - [x] Request-shape test against a local fake OpenAI-compatible server
+- [x] Native Anthropic (`@ai-sdk/anthropic` 4.0.104) with eve's prompt-cache breakpoints; AI Gateway as a model instance; both through `observedFetch`
+- [x] Wire tests against local Anthropic and gateway stand-ins; doctor checks both without spending a token
 
 ## E. Fault kit
 - [x] Scripted mock model server and runner, usable against any eve agent

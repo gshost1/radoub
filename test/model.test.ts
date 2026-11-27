@@ -69,3 +69,47 @@ test("body overrides replace fields and null removes them", () => {
     thinking: { type: "enabled" },
   });
 });
+
+test("provider anthropic: direct Messages API, default base URL, key from a file, 5-minute cache", () => {
+  const config = parseModelConfig(
+    { RADOUB_MODEL: "claude-sonnet-5-5", RADOUB_MODEL_PROVIDER: "anthropic", RADOUB_MODEL_API_KEY_PATH: "/keys/a" },
+    (path) => (path === "/keys/a" ? "sk-x\n" : noKey()),
+  );
+  assert.equal(config.kind, "anthropic");
+  assert.equal(config.endpoint, undefined);
+  assert.deepEqual(config.anthropic, { baseUrl: "https://api.anthropic.com/v1", apiKey: "sk-x", headers: {}, cacheTtl: "5m" });
+  const hour = parseModelConfig({ RADOUB_MODEL: "claude-sonnet-5-5", RADOUB_MODEL_PROVIDER: "Anthropic", RADOUB_MODEL_PROMPT_CACHE_TTL: "1h" }, noKey);
+  assert.equal(hour.anthropic?.cacheTtl, "1h");
+  assert.equal(hour.anthropic?.apiKey, undefined, "no key file: the SDK reads ANTHROPIC_API_KEY");
+});
+
+test("provider gateway: explicit or implied, with an optional key file", () => {
+  const implied = parseModelConfig({ RADOUB_MODEL: "anthropic/claude-sonnet-5-5" }, noKey);
+  assert.equal(implied.kind, "gateway");
+  assert.deepEqual(implied.gateway, { baseUrl: "https://ai-gateway.vercel.sh/v4/ai", apiKey: undefined, headers: {} });
+  const explicit = parseModelConfig(
+    { RADOUB_MODEL: "anthropic/claude-sonnet-5-5", RADOUB_MODEL_PROVIDER: "gateway", RADOUB_MODEL_API_KEY_PATH: "/keys/g" },
+    (path) => (path === "/keys/g" ? "gw\n" : noKey()),
+  );
+  assert.equal(explicit.gateway?.apiKey, "gw");
+});
+
+test("settings that do not apply to the chosen provider are refused, not ignored", () => {
+  const anthropic = { RADOUB_MODEL: "claude-sonnet-5-5", RADOUB_MODEL_PROVIDER: "anthropic" };
+  assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL_BODY: "{}" }, noKey), /RADOUB_MODEL_BODY.*OpenAI-compatible/);
+  assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL_SESSION_HEADER: "x-s" }, noKey), /RADOUB_MODEL_SESSION_HEADER/);
+  assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL_PROMPT_CACHE_TTL: "1d" }, noKey), /RADOUB_MODEL_PROMPT_CACHE_TTL/);
+  assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL: "anthropic/claude-sonnet-5-5" }, noKey), /bare Anthropic model id/);
+  assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL_BASE_URL: "http://api.example/v1" }, noKey), /https/);
+  // A base URL left over from another provider must not receive this provider's key.
+  assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL_BASE_URL: "https://api.inceptionlabs.ai/v1" }, noKey), /not api\.anthropic\.com.*PROXY/);
+  assert.throws(() => parseModelConfig({ RADOUB_MODEL: "a/b", RADOUB_MODEL_PROVIDER: "gateway", RADOUB_MODEL_BASE_URL: "https://api.inceptionlabs.ai/v1" }, noKey), /not ai-gateway\.vercel\.sh/);
+  assert.equal(parseModelConfig({ ...anthropic, RADOUB_MODEL_BASE_URL: "https://api.anthropic.com/v1/" }, noKey).anthropic?.baseUrl, "https://api.anthropic.com/v1");
+  assert.equal(
+    parseModelConfig({ ...anthropic, RADOUB_MODEL_BASE_URL: "https://llm-proxy.example/anthropic/v1", RADOUB_MODEL_BASE_URL_PROXY: "1" }, noKey).anthropic?.baseUrl,
+    "https://llm-proxy.example/anthropic/v1",
+  );
+  assert.throws(() => parseModelConfig({ RADOUB_MODEL: "claude-sonnet-5-5" }, noKey), /creator\/model/, "a gateway id names its creator");
+  assert.throws(() => parseModelConfig({ RADOUB_MODEL: "a/b", RADOUB_MODEL_PROMPT_CACHE_TTL: "1h" }, noKey), /anthropic only/);
+  assert.throws(() => parseModelConfig({ RADOUB_MODEL: "m", RADOUB_MODEL_PROVIDER: "inception" }, noKey), /RADOUB_MODEL_BASE_URL is required/);
+});

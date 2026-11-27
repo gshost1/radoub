@@ -1,18 +1,44 @@
 // Model provider settings, read from the environment. Pure, so it is unit-tested.
 //
-// Two shapes:
-//   - RADOUB_MODEL_BASE_URL set: an OpenAI-compatible endpoint, called directly.
-//   - not set: RADOUB_MODEL is an AI Gateway model id.
+// Three shapes, picked by RADOUB_MODEL_PROVIDER:
+//   - `anthropic`: Anthropic's Messages API, called directly. eve places prompt-cache breakpoints.
+//   - `gateway`, or unset with no RADOUB_MODEL_BASE_URL: RADOUB_MODEL is an AI Gateway model id.
+//   - anything else, with RADOUB_MODEL_BASE_URL: an OpenAI-compatible endpoint, called directly.
 
 type Env = Record<string, string | undefined>;
 
 export const REASONING = ["provider-default", "none", "minimal", "low", "medium", "high", "xhigh"] as const;
 export type Reasoning = (typeof REASONING)[number];
 
+export const PROMPT_CACHE_TTLS = ["5m", "1h"] as const;
+export type PromptCacheTtl = (typeof PROMPT_CACHE_TTLS)[number];
+
+export type ModelKind = "anthropic" | "gateway" | "openai-compatible";
+
+export const ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1";
+export const GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh/v4/ai";
+
 export interface ModelConfig {
   /** Model id sent to the provider. */
   model: string;
-  /** Set for an OpenAI-compatible endpoint; unset for the gateway. */
+  kind: ModelKind;
+  /** Anthropic's Messages API. Set when `kind` is `anthropic`. */
+  anthropic?: {
+    baseUrl: string;
+    /** Unset: the SDK falls back to ANTHROPIC_API_KEY. */
+    apiKey?: string;
+    headers: Record<string, string>;
+    /** Lifetime of each prompt-cache breakpoint eve places. */
+    cacheTtl: PromptCacheTtl;
+  };
+  /** The Vercel AI Gateway. Set when `kind` is `gateway`. */
+  gateway?: {
+    baseUrl: string;
+    /** Unset: the SDK falls back to AI_GATEWAY_API_KEY, then the Vercel OIDC token. */
+    apiKey?: string;
+    headers: Record<string, string>;
+  };
+  /** Set for an OpenAI-compatible endpoint (`kind` is `openai-compatible`). */
   endpoint?: {
     provider: string;
     baseUrl: string;
@@ -57,6 +83,43 @@ function positiveInt(env: Env, name: string, fallback: number): number {
   return value;
 }
 
+/** A base URL the API key may travel to: https, or plain http to a local test server in test mode. */
+function keyedBaseUrl(env: Env, raw: string): string {
+  const baseUrl = raw.trim().replace(/\/+$/, "");
+  const local = env.RADOUB_TEST_MODE === "1" && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(baseUrl);
+  if (!baseUrl.startsWith("https://") && !local) throw new Error("RADOUB_MODEL_BASE_URL must be an https URL.");
+  return baseUrl;
+}
+
+/**
+ * The base URL for a provider with a home of its own. Another host is refused unless the operator
+ * says it is a proxy they trust: a RADOUB_MODEL_BASE_URL left over from an earlier provider would
+ * otherwise send this provider's key to that host.
+ */
+function ownBaseUrl(env: Env, raw: string | undefined, home: string, kind: ModelKind): string {
+  if (!raw) return home;
+  const url = keyedBaseUrl(env, raw);
+  const local = env.RADOUB_TEST_MODE === "1" && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(url);
+  if (local || new URL(url).host === new URL(home).host || env.RADOUB_MODEL_BASE_URL_PROXY === "1") return url;
+  throw new Error(
+    `RADOUB_MODEL_BASE_URL (${new URL(url).host}) is not ${new URL(home).host}, the home of ${kind}. Remove it, or set RADOUB_MODEL_BASE_URL_PROXY=1 if it is a proxy you trust with the key.`,
+  );
+}
+
+function extraHeaders(env: Env): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(jsonObject(env, "RADOUB_MODEL_HEADERS"))) {
+    if (!HEADER_NAME.test(name) || typeof value !== "string") {
+      throw new Error("RADOUB_MODEL_HEADERS must map header names to strings.");
+    }
+    headers[name.toLowerCase()] = value;
+  }
+  return headers;
+}
+
+/** Settings that only an OpenAI-compatible endpoint uses; refused elsewhere so none is silently ignored. */
+const OPENAI_COMPATIBLE_ONLY = ["RADOUB_MODEL_SESSION_HEADER", "RADOUB_MODEL_SESSION_PREFIX", "RADOUB_MODEL_BODY"] as const;
+
 /** `readKey` reads the key file; it is a parameter so this function stays pure. */
 export function parseModelConfig(env: Env, readKey: (path: string) => string): ModelConfig {
   const model = env.RADOUB_MODEL?.trim();
@@ -73,34 +136,62 @@ export function parseModelConfig(env: Env, readKey: (path: string) => string): M
     timeoutMs: positiveInt(env, "RADOUB_MODEL_TIMEOUT_SECONDS", 300) * 1000,
   };
 
-  const baseUrl = env.RADOUB_MODEL_BASE_URL?.trim().replace(/\/+$/, "");
-  if (!baseUrl) return common;
-  // The API key travels to this host. Plain http is for a local test server only.
-  const local = env.RADOUB_TEST_MODE === "1" && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(baseUrl);
-  if (!baseUrl.startsWith("https://") && !local) throw new Error("RADOUB_MODEL_BASE_URL must be an https URL.");
+  const keyPath = env.RADOUB_MODEL_API_KEY_PATH?.trim();
+  const apiKey = env.RADOUB_MODEL_API_KEY?.trim() || (keyPath ? readKey(keyPath).trim() : "") || undefined;
+  const rawBaseUrl = env.RADOUB_MODEL_BASE_URL?.trim();
+  const provider = env.RADOUB_MODEL_PROVIDER?.trim() || undefined;
+  const kind: ModelKind =
+    provider?.toLowerCase() === "anthropic" ? "anthropic" : provider?.toLowerCase() === "gateway" || (!provider && !rawBaseUrl) ? "gateway" : "openai-compatible";
 
-  const headers: Record<string, string> = {};
-  for (const [name, value] of Object.entries(jsonObject(env, "RADOUB_MODEL_HEADERS"))) {
-    if (!HEADER_NAME.test(name) || typeof value !== "string") {
-      throw new Error("RADOUB_MODEL_HEADERS must map header names to strings.");
-    }
-    headers[name.toLowerCase()] = value;
+  const ttlRaw = env.RADOUB_MODEL_PROMPT_CACHE_TTL?.trim();
+  if (ttlRaw && !PROMPT_CACHE_TTLS.includes(ttlRaw as PromptCacheTtl)) {
+    throw new Error(`RADOUB_MODEL_PROMPT_CACHE_TTL must be one of: ${PROMPT_CACHE_TTLS.join(", ")}.`);
   }
+  if (ttlRaw && kind !== "anthropic") {
+    throw new Error("RADOUB_MODEL_PROMPT_CACHE_TTL applies to RADOUB_MODEL_PROVIDER=anthropic only (the gateway caches by itself).");
+  }
+  if (kind !== "openai-compatible") {
+    const stray = OPENAI_COMPATIBLE_ONLY.filter((name) => env[name]?.trim());
+    if (stray.length) throw new Error(`${stray.join(", ")} apply to an OpenAI-compatible endpoint only, not to ${kind}.`);
+  }
+
+  if (kind === "anthropic") {
+    if (model.includes("/")) throw new Error(`RADOUB_MODEL for anthropic is a bare Anthropic model id (e.g. claude-sonnet-5-5), not "${model}".`);
+    return {
+      ...common,
+      kind,
+      anthropic: {
+        baseUrl: ownBaseUrl(env, rawBaseUrl, ANTHROPIC_BASE_URL, kind),
+        apiKey,
+        headers: extraHeaders(env),
+        cacheTtl: (ttlRaw as PromptCacheTtl | undefined) ?? "5m",
+      },
+    };
+  }
+  if (kind === "gateway") {
+    if (!model.includes("/")) throw new Error(`RADOUB_MODEL for the AI Gateway is a "creator/model" id (e.g. anthropic/claude-sonnet-5-5), not "${model}".`);
+    return {
+      ...common,
+      kind,
+      gateway: { baseUrl: ownBaseUrl(env, rawBaseUrl, GATEWAY_BASE_URL, kind), apiKey, headers: extraHeaders(env) },
+    };
+  }
+
+  if (!rawBaseUrl) throw new Error(`RADOUB_MODEL_BASE_URL is required for RADOUB_MODEL_PROVIDER=${provider}.`);
+  const baseUrl = keyedBaseUrl(env, rawBaseUrl);
   const sessionHeader = env.RADOUB_MODEL_SESSION_HEADER?.trim().toLowerCase() || undefined;
   if (sessionHeader && !HEADER_NAME.test(sessionHeader)) {
     throw new Error("RADOUB_MODEL_SESSION_HEADER must be a header name.");
   }
 
-  const keyPath = env.RADOUB_MODEL_API_KEY_PATH?.trim();
-  const apiKey = env.RADOUB_MODEL_API_KEY?.trim() || (keyPath ? readKey(keyPath).trim() : "") || undefined;
-
   return {
     ...common,
+    kind,
     endpoint: {
-      provider: env.RADOUB_MODEL_PROVIDER?.trim() || "openai-compatible",
+      provider: provider || "openai-compatible",
       baseUrl,
       apiKey,
-      headers,
+      headers: extraHeaders(env),
       sessionHeader,
       sessionPrefix: env.RADOUB_MODEL_SESSION_PREFIX ?? "",
       body: jsonObject(env, "RADOUB_MODEL_BODY"),
@@ -120,7 +211,7 @@ export function requestHeaders(endpoint: NonNullable<ModelConfig["endpoint"]>, s
 }
 
 /** The client name to lead the user agent with, so the provider sees more than a bare SDK string. */
-export function userAgent(endpoint: NonNullable<ModelConfig["endpoint"]>, sdk: string | null): string {
+export function userAgent(endpoint: { headers: Record<string, string> }, sdk: string | null): string {
   const own = endpoint.headers["user-agent"] ?? "radoub";
   return sdk && !sdk.startsWith(own) ? `${own} ${sdk}` : own;
 }

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { defineAgent, defineDynamic } from "eve";
 
 import { parseModelConfig, type ModelConfig } from "./lib/model.ts";
-import { buildModel } from "./lib/provider.ts";
+import { buildModel, modelOptions } from "./lib/provider.ts";
 
 let cached: ModelConfig | undefined;
 
@@ -20,6 +20,7 @@ export default defineAgent({
     const selection = {
       modelContextWindowTokens: config.contextTokens,
       ...(config.reasoning ? { reasoning: config.reasoning } : {}),
+      ...(modelOptions(config) ? { modelOptions: modelOptions(config) } : {}),
     };
     return { model: buildModel(config, ctx.session.id), ...selection };
   }),

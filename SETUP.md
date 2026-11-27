@@ -6,7 +6,10 @@ Get radoub watching your GitHub Actions failures in ~10 minutes. No public domai
 
 - **Node.js 24+**
 - **GitHub account** (one private repo for reports + one GitHub App)
-- **Model API key** for any OpenAI-compatible endpoint (e.g. Inception `mercury-3`, OpenRouter, OpenCode Go)
+- **Model API key**, one of:
+  - **Anthropic** *(recommended)* — native Messages API with prompt caching (e.g. `claude-sonnet-5-5`).
+  - **Vercel AI Gateway** — one key for many providers (e.g. `anthropic/claude-sonnet-5-5`).
+  - **Any OpenAI-compatible endpoint** (e.g. Inception `mercury-3`, OpenRouter, OpenCode Go).
 - **Sandbox backend** (pick one):
   - **Docker** *(default)* — $0 extra vendor cost, runs locally on a Linux host with CPU/memory/PID/network limits.
   - **Vercel Sandbox** *(optional, `RADOUB_SANDBOX=vercel`)* — runs each investigation in a remote Linux microVM on Vercel. Requires **no local Docker daemon, no `iptables`, and no root** (works on macOS, ARM64, or a non-root VPS).
@@ -56,12 +59,31 @@ RADOUB_GITHUB_APP_PRIVATE_KEY_PATH=/home/<user>/.config/radoub/github-app.pem
 
 RADOUB_STATE_DIR=/home/<user>/.local/state/radoub
 
-# Example: Inception Labs (mercury-3)
+# Model: Anthropic, called directly (prompt caching is on by itself)
+RADOUB_MODEL=claude-sonnet-5-5
+RADOUB_MODEL_PROVIDER=anthropic
+RADOUB_MODEL_API_KEY_PATH=/home/<user>/.config/radoub/model.key
+RADOUB_MODEL_REASONING=medium
+```
+
+Other model providers, in place of the four `RADOUB_MODEL*` lines above:
+
+```dotenv
+# Vercel AI Gateway (create a key under AI Gateway > API Keys in the Vercel dashboard)
+RADOUB_MODEL=anthropic/claude-sonnet-5-5
+RADOUB_MODEL_PROVIDER=gateway
+RADOUB_MODEL_API_KEY_PATH=/home/<user>/.config/radoub/model.key
+
+# Any OpenAI-compatible endpoint, e.g. Inception Labs
 RADOUB_MODEL=mercury-3
 RADOUB_MODEL_BASE_URL=https://api.inceptionlabs.ai/v1
 RADOUB_MODEL_PROVIDER=inception
 RADOUB_MODEL_API_KEY_PATH=/home/<user>/.config/radoub/model.key
 ```
+
+Gateway mode needs a key (or `VERCEL_OIDC_TOKEN`) also under `eve dev`; radoub builds the gateway model itself, so eve's local sign-in is not used.
+
+`npm run doctor` checks the key without spending a token: Anthropic by `GET /v1/models/<model>`, the gateway by its credit balance and model list, an OpenAI-compatible endpoint by `GET /models`.
 
 ### Choose your sandbox settings
 
