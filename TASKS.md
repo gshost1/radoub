@@ -54,6 +54,13 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [x] `/security-review`, findings fixed
 - [x] Secret, hostname and IP scan of tree and history
 
+## J. Slack
+- [x] One thread per run in one channel (failure, report, held fix, CI result); outage notices; never fails a run
+- [x] Approve/Deny buttons on a held fix, decided through `/ci/approve` on loopback; approver allowlist; `/radoub` status and whoami
+- [x] No Slack message starts a model turn; only `POST /eve/v1/slack` is public (Cloudflare tunnel, path-restricted)
+- [x] Unit tests, doctor check, fault-kit scenario `slack-approve` (signed, unsigned, forged and outsider clicks)
+- [ ] Live: approvers and channel id set after `/radoub whoami`; first real held fix decided from Slack
+
 ## Found
 
 - eve 1.4.0 needs `ai` `^7.0.172`, published Nov 13. No release that satisfies it is two weeks old

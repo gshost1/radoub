@@ -9,6 +9,7 @@ import { appendLedger, ledgerLine } from "./ledger.ts";
 import { classify, DEFAULT_TIMING, probeDelayMs, recordCompletedTurn, recordFailure, type Failure, type Outage, type ProbeTiming } from "./outage.ts";
 import { agentErrorReport, heldReport, outageReport, quoteUpstream } from "./report.ts";
 import { addCiLine, upsertOutageAlert, upsertRunReport } from "./reports.ts";
+import { ciMissingText, errorText, heldBlocks, outageText, postToChannel, postToRun } from "./slack.ts";
 import { findRunBySession, loadState, updateState, type RunRecord, type State } from "./state.ts";
 
 /** Turns of one run restarted after a model failure, before the run is given up. */
@@ -193,6 +194,8 @@ async function flushOnce(): Promise<void> {
       if (!r.dryRun && !repeat) appendLedger(ledgerLine(r, "agent-error", new Date(), failure.code));
     });
     console.error("agent-error report written", run.address, failure.code, failure.status ?? "");
+    // Only the last word: a run that will be restarted gets its Slack line when it ends.
+    if (!run.dryRun && !run.requeue) void postToRun(run.address, (r) => ({ text: errorText(r, failure.code) }));
   }
 
   // A pushed fix whose CI result never came: say so on the report, and give the run an outcome.
@@ -220,6 +223,7 @@ async function flushOnce(): Promise<void> {
       appendLedger(ledgerLine(r, "agent-error", new Date(), failure.code));
     });
     console.error("CI-missing noted", run.address, missing.sha.slice(0, 7));
+    void postToRun(run.address, (r) => ({ text: ciMissingText(r, missing.sha, missing.message) }));
   }
 
   for (const run of Object.values(state.runs)) {
@@ -232,19 +236,23 @@ async function flushOnce(): Promise<void> {
       console.error("held-for-approval report failed; will retry", run.address, error);
       continue;
     }
-    await updateState((s) => {
+    const marked = await updateState((s) => {
       const r = s.runs[run.address];
-      if (!r?.approval || r.approval.interactionId !== approval.interactionId) return;
+      if (!r?.approval || r.approval.interactionId !== approval.interactionId) return false;
       // No ledger line yet: nothing has been pushed. The outcome is written when a person decides.
       r.approval.reported = true;
+      return true;
     });
     console.error("fix held for approval", run.address, proposal.reasons.join("; "));
+    // The Slack card only once the report with the diff exists: nobody approves a patch they can't read.
+    if (marked) void postToRun(run.address, (r) => heldBlocks(r), { held: true });
   }
 
   const outage = state.outage;
   if (outage && (outage.alertIssue === undefined || outage.alertedProbes !== outage.probes)) {
     try {
       const number = await upsertOutageAlert(outage.alertIssue, outageReport(outage), false);
+      if (outage.alertIssue === undefined) void postToChannel(() => outageText(outage));
       await updateState((s) => {
         if (!s.outage || s.outage.since !== outage.since) return;
         s.outage.alertIssue = number;
@@ -264,6 +272,7 @@ async function flushOnce(): Promise<void> {
         if (s.health.alertToClose?.until === closing.until) delete s.health.alertToClose;
       });
       console.error("outage closed", `down since ${closing.outage.since}`);
+      void postToChannel(() => outageText(closing.outage, closing.until));
     } catch (error) {
       console.error("closing the outage alert failed; will retry", error);
     }

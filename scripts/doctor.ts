@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import { appId, appPrivateKey, appSlug, botIdentity, github, owner, reportRepo, USER_AGENT } from "../agent/lib/config.ts";
 import { parseModelConfig, requestHeaders, userAgent } from "../agent/lib/model.ts";
 import { sandboxLimits } from "../agent/lib/sandbox-limits.ts";
+import { slackConfig, slackSigningSecret } from "../agent/lib/slack.ts";
 import { parseVercelSandboxConfig, resolveSandboxKind } from "../agent/lib/sandbox-vercel.ts";
 
 type Env = Record<string, string | undefined>;
@@ -140,6 +141,41 @@ export async function checkModel(env: Env, http: typeof fetch = fetch): Promise<
   }
 }
 
+/**
+ * Checks the optional Slack setup: the settings, the signing secret (without it every click is
+ * refused), the approver list, and that the bot token is a bot's and is accepted (auth.test, which
+ * posts nothing). Exported for tests.
+ */
+export async function checkSlack(env: Env, http: typeof fetch = fetch): Promise<Check> {
+  let cfg;
+  try {
+    cfg = slackConfig(env, (p) => readFileSync(p, "utf8"));
+  } catch (error) {
+    return { level: "FAIL", detail: (error as Error).message };
+  }
+  if (!cfg) return { level: "PASS", detail: "off (RADOUB_SLACK_CHANNEL not set)" };
+  let token: string;
+  try {
+    token = cfg.botToken();
+  } catch (error) {
+    return { level: "FAIL", detail: (error as Error).message };
+  }
+  if (!slackSigningSecret(env, (p) => readFileSync(p, "utf8"))) {
+    return { level: "FAIL", detail: "RADOUB_SLACK_SIGNING_SECRET_PATH is unset or does not hold the app's signing secret: every button click and /radoub would be refused" };
+  }
+  try {
+    const res = await http(`${cfg.apiUrl}/auth.test`, { method: "POST", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(TIMEOUT) });
+    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; user?: string; team?: string; bot_id?: string };
+    if (!body.ok) return { level: "FAIL", detail: `Slack refused the bot token (${body.error ?? `HTTP ${res.status}`})` };
+    if (!body.bot_id) return { level: "FAIL", detail: "the token is not a bot's (no bot_id); use the app's Bot User OAuth Token" };
+    const who = `bot "${body.user ?? "?"}" in ${body.team ?? "?"}, channel ${cfg.channel}`;
+    if (cfg.approvers.size === 0) return { level: "WARN", detail: `${who}; RADOUB_SLACK_APPROVERS is empty, so nobody can approve from Slack (ask \`/radoub whoami\`)` };
+    return { level: "PASS", detail: `${who}, ${cfg.approvers.size} approver(s); invite the bot to the channel (/invite) or posts fail with not_in_channel` };
+  } catch (error) {
+    return { level: "FAIL", detail: `Slack check failed: ${(error as Error).message}` };
+  }
+}
+
 async function runDoctor(env: Env): Promise<number> {
   let passed = 0;
   let warned = 0;
@@ -192,6 +228,8 @@ async function runDoctor(env: Env): Promise<number> {
   checkKeyMode("key:github", "RADOUB_GITHUB_APP_PRIVATE_KEY_PATH", env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH, true);
   checkKeyMode("key:model", "RADOUB_MODEL_API_KEY_PATH", env.RADOUB_MODEL_API_KEY_PATH);
   checkKeyMode("key:vercel", "RADOUB_VERCEL_TOKEN_PATH", env.RADOUB_VERCEL_TOKEN_PATH);
+  checkKeyMode("key:slack-bot", "RADOUB_SLACK_BOT_TOKEN_PATH", env.RADOUB_SLACK_BOT_TOKEN_PATH);
+  checkKeyMode("key:slack-signing", "RADOUB_SLACK_SIGNING_SECRET_PATH", env.RADOUB_SLACK_SIGNING_SECRET_PATH);
 
   // 3. GitHub App auth, permissions & installed repos
   if (ghAppId && ghAppSlug && ghReportRepo && env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH?.trim() && existsSync(env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH.trim())) {
@@ -303,7 +341,11 @@ async function runDoctor(env: Env): Promise<number> {
     report("FAIL", "sandbox", (error as Error).message);
   }
 
-  // 6. Build output
+  // 6. Slack (optional)
+  const slackCheck = await checkSlack(env);
+  report(slackCheck.level, "slack", slackCheck.detail);
+
+  // 7. Build output
   const built = existsSync(resolve(".output", "server"));
   if (built) report("PASS", "build", ".output/server exists (remember RADOUB_SANDBOX must match build time and run time)");
   else report("WARN", "build", ".output/server not found; run `npm run build` (Docker) or `npm run build:vercel` (Vercel)");

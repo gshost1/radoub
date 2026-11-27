@@ -104,6 +104,23 @@ RADOUB_MODEL=
 # The most fix commits pushed to one branch in 24 hours, across all runs on it.
 #RADOUB_MAX_FIXES_PER_BRANCH_PER_DAY=3
 
+# --- Slack (optional) --------------------------------------------------------
+# One thread per run in one channel: the failure, the report, a held fix with Approve/Deny buttons,
+# the CI result of the fix; outage notices in the channel itself. Slack is a window: the GitHub
+# issue stays the record, and a post that fails is logged and dropped. Nothing posted to Slack
+# reaches the model, and no Slack message starts a model turn.
+# The channel id (C… or G…), not its name: `/radoub whoami` in the channel shows it.
+#RADOUB_SLACK_CHANNEL=
+# The app's Bot User OAuth Token (xoxb-…, mode 0600). Bot scopes needed: chat:write, commands.
+#RADOUB_SLACK_BOT_TOKEN_PATH=
+# The app's signing secret (mode 0600). Without it every click and /radoub is refused.
+#RADOUB_SLACK_SIGNING_SECRET_PATH=
+# Slack user ids (U…) that may approve or deny a held fix and run `/radoub status`. Comma separated.
+# A click is passed to POST /ci/approve on loopback, so it gets the same checks as the operator's.
+#RADOUB_SLACK_APPROVERS=
+# Slack must reach POST /eve/v1/slack (interactivity and the /radoub command). Expose only that path,
+# e.g. a Cloudflare tunnel with `path: ^/eve/v1/slack$`; the /ci/* routes stay on loopback.
+
 # --- Sandbox -----------------------------------------------------------------
 # docker (default), vercel, or local-stub. local-stub isolates nothing and is refused unless
 # RADOUB_TEST_MODE=1. Never set RADOUB_TEST_MODE in production: it also allows non-https GitHub URLs.
