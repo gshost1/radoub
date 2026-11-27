@@ -1,6 +1,10 @@
 // Renders the README tables from data. Pure functions, unit-tested; scripts/readme.ts does the I/O.
 // Every number in the README comes from here: the run ledger and the fault kit results.
-import { latestPerRun, OUTCOMES, type LedgerLine, type Outcome } from "../agent/lib/ledger.ts";
+import { latestPerRun, lineCostUsd, OUTCOMES, type LedgerLine, type Outcome } from "../agent/lib/ledger.ts";
+import { costAt } from "../agent/lib/prices.ts";
+
+/** What one evaluation case cost at its record's prices: the same arithmetic as the ledger's cost. */
+export const evalCostUsd = costAt;
 
 export interface FaultKitResults {
   generatedAt?: string;
@@ -48,6 +52,14 @@ function median(values: number[]): number | undefined {
   return sorted.length % 2 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2);
 }
 
+/** The median without rounding to whole numbers, for dollars. */
+function medianExact(values: number[]): number | undefined {
+  if (values.length === 0) return undefined;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
 function duration(seconds: number | undefined): string {
   if (seconds === undefined) return "n/a";
   if (seconds < 90) return `${seconds} s`;
@@ -90,8 +102,16 @@ export function ledgerSection(ledgerText: string): string {
   if (counted.length > 0 && input > 0) {
     out.push(`| Input tokens served from the prompt cache (${counted.length} run${counted.length === 1 ? "" : "s"} that counted it) | ${Math.round((100 * cacheRead) / input)} % |`);
   }
-  const cost = lines.reduce((sum, l) => sum + (l.tokens?.costUsd ?? 0), 0);
-  if (cost > 0) out.push(`| Model cost reported by the provider | $${cost.toFixed(2)} |`);
+  const costs = lines.map(lineCostUsd).filter((v): v is number => v !== undefined);
+  const unpriced = lines.length - costs.length;
+  if (costs.length > 0) {
+    const total = costs.reduce((a, b) => a + b, 0);
+    const of = unpriced ? ` (${costs.length} of ${lines.length} runs; ${unpriced} without a known model price)` : "";
+    out.push(`| Model cost at list prices, all runs${of} | $${total.toFixed(2)} |`);
+    out.push(`| Median model cost per run${unpriced ? " (priced runs)" : ""} | $${medianExact(costs)!.toFixed(2)} |`);
+  } else {
+    out.push("| Model cost | n/a (no run has a known model price) |");
+  }
   const models = [...new Set(lines.map((l) => l.model).filter((m): m is string => Boolean(m)))];
   const unnamed = lines.filter((l) => !l.model).length;
   if (models.length) {
@@ -234,14 +254,6 @@ const GRADE_MEANING: Record<EvalGrade, string> = {
   "right-no-fix": "Nothing pushed, and that was right (flake, cancelled runner, nothing to fix here)",
   wrong: "Wrong cause, or a patch that would not have fixed it",
 };
-
-/** What one case cost at `p`: fresh input, cache reads and writes, and output, each at its price. */
-export function evalCostUsd(t: EvalRecord["cases"][number]["tokens"], p: EvalRecord["prices"]): number {
-  const read = t.cacheRead ?? 0;
-  const write = t.cacheWrite ?? 0;
-  const fresh = Math.max(0, t.input - read - write);
-  return (fresh * p.input + read * p.cacheRead + write * p.cacheWrite + t.output * p.output) / 1e6;
-}
 
 /** The evaluation on real failures: grades, verification, tokens and cost, then one line per case. */
 export function liveEvalSection(e: EvalRecord): string {
