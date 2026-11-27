@@ -149,7 +149,7 @@ Source: the prototype's service journal on its host, read on 2026-11-24.
 
 ## Run it
 
-Requirements: Node 24, Docker, a GitHub App installed on the repositories to watch (read access to Actions and metadata, write access to contents and to issues of the report repository; no pull request permission), and a model endpoint.
+Requirements: Node 24, Docker, a GitHub App installed on the repositories to watch (read access to Actions and metadata, write access to contents and to issues of the report repository; no pull request permission), and a model: Anthropic directly (prompt caching on by itself), the Vercel AI Gateway, or any OpenAI-compatible endpoint.
 
 ```sh
 npm ci

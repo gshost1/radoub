@@ -22,6 +22,8 @@
     "readme:check": "node --experimental-strip-types scripts/readme.ts --check"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "4.0.104",
+    "@ai-sdk/gateway": "4.0.145",
     "@ai-sdk/openai-compatible": "3.0.92",
     "ai": "7.0.172",
     "eve": "1.4.0",

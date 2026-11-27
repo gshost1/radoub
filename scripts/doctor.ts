@@ -45,6 +45,95 @@ function makeJwt(id: string, pem: string): string {
   return `${unsigned}.${sig}`;
 }
 
+export interface Check {
+  level: Level;
+  detail: string;
+}
+
+const TIMEOUT = 15_000;
+
+/** Why a provider refused: the start of its error body, never anything that was sent. */
+async function refusal(res: Response): Promise<string> {
+  const text = await res.text().catch(() => "");
+  return text ? `: ${text.slice(0, 160).replace(/\s+/g, " ")}` : "";
+}
+
+/**
+ * Checks that the configured model answers and accepts the key, without spending a token: Anthropic
+ * by GET /models/{id}, the AI Gateway by its credits and model list, an OpenAI-compatible endpoint
+ * by GET /models. Exported for tests.
+ */
+export async function checkModel(env: Env, http: typeof fetch = fetch): Promise<Check> {
+  let model;
+  try {
+    model = parseModelConfig(env, (p) => readFileSync(p, "utf8"));
+  } catch (error) {
+    return { level: "FAIL", detail: (error as Error).message };
+  }
+  try {
+    if (model.anthropic) {
+      const { anthropic } = model;
+      const key = anthropic.apiKey ?? env.ANTHROPIC_API_KEY?.trim();
+      if (!key) return { level: "FAIL", detail: "anthropic selected, but neither RADOUB_MODEL_API_KEY_PATH nor ANTHROPIC_API_KEY is set" };
+      const url = `${anthropic.baseUrl}/models/${encodeURIComponent(model.model)}`;
+      const res = await http(url, {
+        headers: { ...anthropic.headers, "x-api-key": key, "anthropic-version": "2023-06-01", "user-agent": userAgent(anthropic, null) },
+        signal: AbortSignal.timeout(TIMEOUT),
+      });
+      if (res.status === 401 || res.status === 403) return { level: "FAIL", detail: `Anthropic refused the key (HTTP ${res.status})${await refusal(res)}` };
+      if (res.status === 404) return { level: "FAIL", detail: `Anthropic does not know model "${model.model}" (HTTP 404)` };
+      if (!res.ok) return { level: "FAIL", detail: `${url} returned HTTP ${res.status}${await refusal(res)}` };
+      const info = (await res.json().catch(() => ({}))) as { display_name?: string; max_input_tokens?: number };
+      const window = info.max_input_tokens ? `, ${info.max_input_tokens.toLocaleString("en-US")}-token window` : "";
+      const over = info.max_input_tokens !== undefined && model.contextTokens > info.max_input_tokens;
+      const note = over ? `; RADOUB_MODEL_CONTEXT_TOKENS=${model.contextTokens} exceeds the model's window` : "";
+      return {
+        level: over ? "WARN" : "PASS",
+        detail: `anthropic/${model.model} (${info.display_name ?? "?"}${window}) at ${anthropic.baseUrl}, prompt cache ${anthropic.cacheTtl}${note}`,
+      };
+    }
+
+    if (model.gateway) {
+      const { gateway } = model;
+      const key = gateway.apiKey ?? env.AI_GATEWAY_API_KEY?.trim();
+      if (!key) {
+        return env.VERCEL_OIDC_TOKEN?.trim()
+          ? { level: "WARN", detail: `AI Gateway model "${model.model}" with VERCEL_OIDC_TOKEN only (short-lived; not checked here)` }
+          : { level: "FAIL", detail: "AI Gateway selected, but neither RADOUB_MODEL_API_KEY_PATH, AI_GATEWAY_API_KEY nor VERCEL_OIDC_TOKEN is set" };
+      }
+      const headers = { ...gateway.headers, authorization: `Bearer ${key}`, "ai-gateway-auth-method": "api-key", "user-agent": userAgent(gateway, null) };
+      const credits = await http(new URL("/v1/credits", gateway.baseUrl).toString(), { headers, signal: AbortSignal.timeout(TIMEOUT) });
+      if (credits.status === 401 || credits.status === 403) return { level: "FAIL", detail: `AI Gateway refused the key (HTTP ${credits.status})${await refusal(credits)}` };
+      if (!credits.ok) return { level: "FAIL", detail: `AI Gateway credits check returned HTTP ${credits.status}${await refusal(credits)}` };
+      const { balance } = (await credits.json().catch(() => ({}))) as { balance?: string };
+      const money = balance !== undefined ? `, balance $${balance}` : "";
+      const list = await http(`${gateway.baseUrl}/config`, { headers, signal: AbortSignal.timeout(TIMEOUT) });
+      if (!list.ok) return { level: "WARN", detail: `AI Gateway key accepted${money}, but the model list returned HTTP ${list.status}` };
+      const listed = ((await list.json().catch(() => null)) as { models?: { id?: string }[] } | null)?.models ?? [];
+      if (!listed.some((m) => m.id === model.model)) {
+        return { level: "FAIL", detail: `AI Gateway key accepted${money}, but "${model.model}" is not among its ${listed.length} models` };
+      }
+      if (balance !== undefined && Number(balance) <= 0) return { level: "WARN", detail: `gateway/${model.model} listed, but the credit balance is $${balance}` };
+      return { level: "PASS", detail: `gateway/${model.model} at ${gateway.baseUrl}${money}` };
+    }
+
+    const endpoint = model.endpoint!;
+    const headers: Record<string, string> = { ...requestHeaders(endpoint, "doctor-check"), "user-agent": userAgent(endpoint, null) };
+    if (endpoint.apiKey) headers.authorization = `Bearer ${endpoint.apiKey}`;
+    const res = await http(`${endpoint.baseUrl}/models`, { headers, signal: AbortSignal.timeout(TIMEOUT) });
+    if (res.status === 401 || res.status === 403) return { level: "FAIL", detail: `${endpoint.baseUrl}/models refused credentials (HTTP ${res.status})` };
+    if (!res.ok) return { level: "WARN", detail: `${endpoint.baseUrl}/models returned HTTP ${res.status} (provider may not expose /models; verify manually)` };
+    const body = (await res.json().catch(() => null)) as { data?: { id?: string }[] } | null;
+    const ids = (body?.data ?? []).map((m) => m.id).filter(Boolean);
+    if (ids.length > 0 && !ids.includes(model.model)) {
+      return { level: "WARN", detail: `endpoint reachable, but "${model.model}" was not listed among ${ids.length} model(s)` };
+    }
+    return { level: "PASS", detail: `${endpoint.provider}/${model.model} reachable at ${endpoint.baseUrl}` };
+  } catch (error) {
+    return { level: "FAIL", detail: `model check failed: ${(error as Error).message}` };
+  }
+}
+
 async function runDoctor(env: Env): Promise<number> {
   let passed = 0;
   let warned = 0;
@@ -164,35 +253,9 @@ async function runDoctor(env: Env): Promise<number> {
     }
   }
 
-  // 4. Model config & endpoint reachability (GET /models — zero token spend)
-  try {
-    const model = parseModelConfig(env, (p) => readFileSync(p, "utf8"));
-    if (!model.endpoint) {
-      report("PASS", "model", `AI Gateway model "${model.model}" (no custom endpoint)`);
-    } else {
-      const headers: Record<string, string> = {
-        ...requestHeaders(model.endpoint, "doctor-check"),
-        "user-agent": userAgent(model.endpoint, null),
-      };
-      if (model.endpoint.apiKey) headers.authorization = `Bearer ${model.endpoint.apiKey}`;
-      const res = await fetch(`${model.endpoint.baseUrl}/models`, { headers, signal: AbortSignal.timeout(15_000) });
-      if (res.status === 401 || res.status === 403) {
-        report("FAIL", "model", `${model.endpoint.baseUrl}/models refused credentials (HTTP ${res.status})`);
-      } else if (!res.ok) {
-        report("WARN", "model", `${model.endpoint.baseUrl}/models returned HTTP ${res.status} (provider may not expose /models; verify manually)`);
-      } else {
-        const body = (await res.json().catch(() => null)) as { data?: { id?: string }[] } | null;
-        const ids = (body?.data ?? []).map((m) => m.id).filter(Boolean);
-        if (ids.length > 0 && !ids.includes(model.model)) {
-          report("WARN", "model", `endpoint reachable, but "${model.model}" was not listed among ${ids.length} model(s)`);
-        } else {
-          report("PASS", "model", `${model.endpoint.provider}/${model.model} reachable at ${model.endpoint.baseUrl}`);
-        }
-      }
-    }
-  } catch (error) {
-    report("FAIL", "model", (error as Error).message);
-  }
+  // 4. Model config & endpoint reachability (zero token spend)
+  const modelCheck = await checkModel(env);
+  report(modelCheck.level, "model", modelCheck.detail);
 
   // 5. Sandbox backend
   try {
