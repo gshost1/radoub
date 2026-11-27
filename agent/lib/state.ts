@@ -112,6 +112,10 @@ export interface RunRecord {
   tokens?: Tokens;
   /** The model that answered this run's calls (the configured one when they were made). */
   model?: string;
+  /** Set by the sandbox when the run's commands ran in a macOS guest (see lib/sandbox-router.ts). */
+  sandbox?: "xnu";
+  /** Why a run that needed macOS got the Linux sandbox instead. */
+  sandboxFallback?: string;
 }
 
 /** Token use of one run. `input` includes cache reads and writes, as eve counts it. */

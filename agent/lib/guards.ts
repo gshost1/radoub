@@ -90,13 +90,32 @@ export function weakenedTests(patch: string): string[] {
 /** Files that change how git itself reads the repository. A fix has no business in them unseen. */
 const GIT_CONTROL = /(^|\/)\.git(attributes|modules|ignore)$/;
 
+/**
+ * Verifications that mean the real failing test failed before the fix and passes after it:
+ * in the Linux sandbox, or in a hosted macOS guest (xnulinux, not GitHub's macOS runner).
+ */
+export const VERIFIED = new Set(["verified-locally", "verified-macos-hosted"]);
+
+/**
+ * The verification a fix is recorded with, given where the run's commands ran. Only a run whose
+ * sandbox was a macOS guest may claim `verified-macos-hosted`; a rerun there is recorded as such
+ * even when the model says `verified-locally`, so the report says where it ran.
+ */
+export function effectiveVerification(claimed: string, sandbox: "xnu" | undefined): string {
+  if (sandbox === "xnu" && claimed === "verified-locally") return "verified-macos-hosted";
+  if (sandbox !== "xnu" && claimed === "verified-macos-hosted") {
+    throw new Error("verified-macos-hosted is only for a fix rerun in this run's macOS guest, and this run's sandbox is Linux. Use verified-locally, unverified-macos or unverified.");
+  }
+  return claimed;
+}
+
 /** Why this fix must wait for a person: empty when it may go out by itself. */
 export function holdReasons(patch: string, verification: string, files: string[] = []): string[] {
   const reasons = weakenedTests(patch);
   for (const file of files) {
     if (GIT_CONTROL.test(file)) reasons.push(`${file}: changes how git treats files`);
   }
-  if (verification !== "verified-locally") {
+  if (!VERIFIED.has(verification)) {
     reasons.push(
       verification === "unverified-macos"
         ? "unverified: the failing job needs macOS, so the fix was not rerun"

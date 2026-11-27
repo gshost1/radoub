@@ -138,3 +138,71 @@ export function poll(env: Env = process.env): PollConfig {
     ciDeadlineMs: int(env, "RADOUB_CI_DEADLINE_MINUTES", 180, 10, 7 * 24 * 60) * 60_000,
   };
 }
+
+// --- macOS guests on the xnulinux VM (see lib/sandbox-xnu.ts) ---
+
+export interface XnuConfig {
+  /** Compute API URL of the VM: <base>/projects/<p>/zones/<z>/instances/<name>. */
+  instanceUrl: string;
+  /** OAuth token endpoint the service-account JWT is exchanged at. */
+  tokenUrl: string;
+  /** Service-account key (JSON) allowed to get, start and stop that VM only. */
+  keyPath: string;
+  /** How radoub reaches the helper on the VM: over SSH, or (test mode only) a local command. */
+  transport:
+    | { kind: "ssh"; user: string; keyPath: string; knownHostsPath: string; hostKeyAlias: string }
+    | { kind: "local"; command: string[] };
+  /** The VM is stopped after this long with no guest. 0: as soon as the last guest ends. */
+  idleMs: number;
+  /** Guests at once on the VM; a further macOS run waits for a slot, then falls back. */
+  maxGuests: number;
+  /** How long a macOS run waits for a guest slot before it falls back to the Linux sandbox. */
+  slotWaitMs: number;
+  /** A guest with no command for this long is torn down (a stuck or forgotten session). */
+  guestIdleMs: number;
+}
+
+const GCP_ID = /^[a-z][a-z0-9-]{0,62}$/;
+
+/**
+ * Parses RADOUB_XNU_*. Returns undefined when RADOUB_XNU_INSTANCE is unset: no macOS guests, every
+ * run uses the Linux sandbox as before.
+ */
+export function xnuConfig(env: Env = process.env): XnuConfig | undefined {
+  const instance = env.RADOUB_XNU_INSTANCE?.trim();
+  if (!instance) return undefined;
+  const parts = /^([a-z][a-z0-9-]{4,61}[a-z0-9])\/([a-z]+-[a-z]+\d+-[a-z])\/([a-z][a-z0-9-]{0,62})$/.exec(instance);
+  if (!parts) throw new Error("RADOUB_XNU_INSTANCE must be <project>/<zone>/<instance>, e.g. my-project/us-central1-a/my-vm.");
+  const [, project, zone, name] = parts;
+  if (!GCP_ID.test(name!)) throw new Error("RADOUB_XNU_INSTANCE has a bad instance name.");
+  const computeBase = baseUrl(env, "RADOUB_XNU_COMPUTE_URL", "https://compute.googleapis.com/compute/v1", false);
+  const tokenUrl = baseUrl(env, "RADOUB_XNU_TOKEN_URL", "https://oauth2.googleapis.com/token", false);
+  const helper = env.RADOUB_XNU_HELPER?.trim();
+  let transport: XnuConfig["transport"];
+  if (helper) {
+    // A local stand-in for the VM-side helper: it runs on this host, so tests only.
+    if (!testMode(env)) throw new Error("RADOUB_XNU_HELPER is a test stand-in and needs RADOUB_TEST_MODE=1.");
+    transport = { kind: "local", command: helper.split(/\s+/) };
+  } else {
+    const user = env.RADOUB_XNU_SSH_USER?.trim() || "george";
+    if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(user)) throw new Error("RADOUB_XNU_SSH_USER must be a Unix user name.");
+    const alias = env.RADOUB_XNU_HOST_KEY_ALIAS?.trim() || "xnu-runner";
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(alias)) throw new Error("RADOUB_XNU_HOST_KEY_ALIAS must be a plain host alias.");
+    transport = { kind: "ssh", user, keyPath: need(env, "RADOUB_XNU_SSH_KEY_PATH"), knownHostsPath: need(env, "RADOUB_XNU_KNOWN_HOSTS_PATH"), hostKeyAlias: alias };
+  }
+  return {
+    instanceUrl: `${computeBase}/projects/${project}/zones/${zone}/instances/${name}`,
+    tokenUrl,
+    keyPath: need(env, "RADOUB_XNU_GCP_KEY_PATH"),
+    transport,
+    idleMs: int(env, "RADOUB_XNU_IDLE_MINUTES", 15, 0, 24 * 60) * 60_000,
+    maxGuests: int(env, "RADOUB_XNU_MAX_GUESTS", 1, 1, 8),
+    slotWaitMs: int(env, "RADOUB_XNU_SLOT_WAIT_MINUTES", 20, 0, 24 * 60) * 60_000,
+    guestIdleMs: int(env, "RADOUB_XNU_GUEST_IDLE_MINUTES", 60, 5, 24 * 60) * 60_000,
+  };
+}
+
+/** How long a session's sandbox keeps running between turns before eve stops it (eve's default: 300). */
+export function sandboxIdleMs(env: Env = process.env): number {
+  return int(env, "RADOUB_SANDBOX_IDLE_SECONDS", 300, testMode(env) ? 1 : 30, 24 * 3600) * 1000;
+}

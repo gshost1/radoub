@@ -6,7 +6,7 @@ import { defineTool } from "eve/tools";
 import { z } from "zod";
 
 import { inspectPatch, workDir } from "../lib/git.ts";
-import { checkFixPaths, holdReasons } from "../lib/guards.ts";
+import { checkFixPaths, effectiveVerification, holdReasons } from "../lib/guards.ts";
 import { MAX_SHOWN_PATCH } from "../lib/report.ts";
 import { getRunFor, updateState } from "../lib/state.ts";
 import { inRunOrder, markProposing } from "../lib/run-lock.ts";
@@ -24,16 +24,19 @@ export default defineTool({
       .max(2000)
       .describe("Commit message: a short subject line, a blank line, then what was wrong and what changed"),
     verification: z
-      .enum(["verified-locally", "unverified-macos", "unverified"])
-      .describe("verified-locally only if the real failing test failed before this fix and passes after it, in the sandbox"),
+      .enum(["verified-locally", "verified-macos-hosted", "unverified-macos", "unverified"])
+      .describe(
+        "verified-locally only if the real failing test failed before this fix and passes after it, in the sandbox. verified-macos-hosted: the same, in this run's macOS guest (checkout_commit says when the sandbox is one).",
+      ),
   }),
-  async execute({ run: address, message, verification }, ctx) {
+  async execute({ run: address, message, verification: claimed }, ctx) {
     // Marked before anything is awaited: a write_report of the same step must see it.
     const done = markProposing(address);
     return inRunOrder(address, async () => {
       const run = getRunFor(address, ctx.session.id);
       // The patch a person is looking at must stay the patch that gets pushed.
       if (run.approval) throw new Error("A fix of this run is waiting for a person's decision. Wait for push_fix to return.");
+      const verification = effectiveVerification(claimed, run.sandbox);
 
       const sandbox = await ctx.getSandbox();
       const diff = await sandbox.run({ command: "cd repo && git add -A && git diff --cached --binary HEAD" });
@@ -64,6 +67,7 @@ export default defineTool({
       });
       return {
         files: seen.files,
+        verification,
         needsApproval: held,
         reasons,
         next: held ? "Call push_fix. It will wait until a person approves or denies the push." : "Call push_fix.",
