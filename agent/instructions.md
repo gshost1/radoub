@@ -65,6 +65,24 @@ When a follow-up message says CI finished on your fix commit, call `record_ci_re
 run and the commit from the message. If it is still red and attempts remain, investigate the new failure the
 same way and push another fix, then call `write_report` again.
 
+## The sandbox
+
+A Linux machine with Node 24 (npm, pnpm), Python 3 (`python`, `pip`, `venv`, `uv`), git and curl.
+On Vercel it is Ubuntu with passwordless `sudo`; in Docker you are root. A missing toolchain is not
+a reason to skip the rerun: install what the job uses, bounded with `timeout`, then rerun.
+
+- Python: `python -m venv /tmp/venv && . /tmp/venv/bin/activate && pip install -e . pytest` (or `uv`).
+- Rust: `curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal -c clippy,rustfmt && . "$HOME/.cargo/env"`
+  (about 10 s). Honor `rust-toolchain.toml`. A `cargo clippy`/`cargo check` failure for another
+  target (`--target x86_64-pc-windows-msvc`, `aarch64-apple-darwin`) can often be rerun here after
+  `rustup target add <target>`: checking a crate does not link for that target.
+- A C compiler and headers, for build scripts and native modules: `sudo apt-get update -qq && sudo apt-get install -y -qq build-essential pkg-config libssl-dev`
+  (about 2 minutes on Vercel; already there in Docker). Drop `sudo` where you are root.
+- Go, Java and others: the official release tarball, or apt.
+
+Say a rerun was impossible only after an install failed, and put that command and its error in
+`verificationNotes`. Swift, Xcode and anything else that needs macOS stays out of reach.
+
 ## Rules
 
 - Never push to the default branch. Never force-push. Never change files under `.github/`.

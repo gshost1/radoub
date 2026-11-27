@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { checkFixPaths } from "../agent/lib/guards.ts";
 import { pickHistory, type PastRun } from "../agent/lib/history.ts";
-import { failedStepNames, runnerKind, selectFailedJobs, summarizeJobConclusions, tailLog } from "../agent/lib/logs.ts";
+import { errorLines, failedStepNames, runnerKind, selectFailedJobs, summarizeJobConclusions, tailLog } from "../agent/lib/logs.ts";
 import { ciSection, defang, reportBody, reportLabels } from "../agent/lib/report.ts";
 import type { RunRecord } from "../agent/lib/state.ts";
 
@@ -194,3 +194,34 @@ test("pickHistory never looks past the failure and falls back to the default bra
   assert.equal(pickHistory(failure, [later], [], []).lastGreen, null);
 });
 
+
+test("errorLines finds the real failure far above the tail, with line numbers, and skips noise", () => {
+  const log = [
+    "2026-01-10T00:00:00.0000000Z Test Suite 'All tests' started",
+    "Test Case '-[RelayHostTests testOff]' started.",
+    "/src/RelayHostTests.swift:407: error: -[RelayHostTests testOff] : XCTAssertTrue failed",
+    "Test Case '-[RelayHostTests testOff]' failed (0.2 seconds).",
+    "Executed 12 tests, with 0 failures",
+    "warning: unused variable",
+    "Test Case '-[RelayHostTests testOff]' failed (0.2 seconds).",
+    ...Array.from({ length: 50 }, (_, i) => `noise ${i}`),
+    "Executed 357 tests, with 1 failure (0 unexpected)",
+  ].join("\n");
+  const lines = errorLines(log, 10);
+  assert.deepEqual(lines, [
+    "3: /src/RelayHostTests.swift:407: error: -[RelayHostTests testOff] : XCTAssertTrue failed",
+    "4: Test Case '-[RelayHostTests testOff]' failed (0.2 seconds).",
+  ]);
+  assert.deepEqual(errorLines(log, 1000), [], "nothing above a tail that holds the whole log");
+  assert.match(errorLines(Array.from({ length: 100 }, (_, i) => `error: e${i}`).join("\n"), 1, 5)[0]!, /^… 94 earlier matching lines omitted$/);
+  // Colour codes, as cargo, pytest and vitest print them on GitHub Actions, do not hide an error.
+  for (const line of ["\x1b[38;5;9merror[E0425]\x1b[0m: cannot find value `x`", "\x1b[31mFAILED\x1b[0m tests/a.py::t", "\x1b[31m×\x1b[39m src/a.test.ts > adds", "npm error code 1"]) {
+    const found = errorLines(`${line}\nend`, 1);
+    assert.equal(found.length, 1, JSON.stringify(line));
+    assert.doesNotMatch(found[0]!, /\x1b/, "and the code is stripped from what the model reads");
+  }
+  assert.doesNotMatch(tailLog("\x1b[32mok\x1b[0m", 10), /\x1b/);
+  for (const line of ["thread 'x' panicked at src/a.rs:3:5:", "error[E0425]: cannot find value", "FAILED tests/test_a.py::test_b - AssertionError", "##[error]Process completed with exit code 1.", "src/a.ts(3,1): error TS2304: x"]) {
+    assert.equal(errorLines(`${line}\nend`, 1).length, 1, line);
+  }
+});

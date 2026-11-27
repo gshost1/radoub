@@ -4,7 +4,7 @@ import { z } from "zod";
 import { github } from "../lib/config.ts";
 import { gh, jobLog } from "../lib/github.ts";
 import { ensureHistory } from "../lib/history.ts";
-import { failedStepNames, runnerKind, selectFailedJobs, summarizeJobConclusions, tailLog } from "../lib/logs.ts";
+import { errorLines, failedStepNames, runnerKind, selectFailedJobs, summarizeJobConclusions, tailLog } from "../lib/logs.ts";
 import { getRunFor } from "../lib/state.ts";
 
 interface Job {
@@ -20,7 +20,7 @@ const MAX_JOB_PAGES = 3;
 
 export default defineTool({
   description:
-    "Fetch the failed workflow run: its jobs, which step failed, the runner kind (linux or macos), the last lines of each failed job's log, and CI history: the last green run of this workflow before the failure (diff against it to see what changed), recent runs, and earlier runs on the same commit (a pass there points at a flake).",
+    "Fetch the failed workflow run: its jobs, which step failed, the runner kind (linux or macos), the last lines of each failed job's log plus the failure-looking lines above them (with line numbers), and CI history: the last green run of this workflow before the failure (diff against it to see what changed), recent runs, and earlier runs on the same commit (a pass there points at a flake).",
   inputSchema: z.object({
     run: z.string().describe("The run id from the task message, e.g. owner/repo#123.1"),
     lines: z.number().int().min(50).max(800).default(200).describe("Log lines to keep from the end of each failed job"),
@@ -42,8 +42,11 @@ export default defineTool({
     const out = [];
     for (const job of failed.slice(0, 5)) {
       let log: string;
+      let earlier: string[] = [];
       try {
-        log = tailLog(await jobLog(run.repo, job.id), lines);
+        const full = await jobLog(run.repo, job.id);
+        log = tailLog(full, lines);
+        earlier = errorLines(full, lines);
       } catch (error) {
         log = `(log unavailable: ${(error as Error).message})`;
       }
@@ -54,6 +57,9 @@ export default defineTool({
         runner: runnerKind(job.labels),
         labels: job.labels,
         failedSteps: failedStepNames(job.steps),
+        // Failure-looking lines from above the tail, with line numbers: the real error of a long
+        // log (the failing test's name, a compiler error) is often far from its summary.
+        ...(earlier.length ? { errorLinesAboveTail: earlier } : {}),
         logTail: log,
       });
     }

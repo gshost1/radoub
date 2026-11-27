@@ -17,6 +17,8 @@ export interface RunRecord {
   branch: string;
   sha: string;
   reportOnly: boolean;
+  /** The head "branch" is not a branch on the remote (a tag push, or deleted since): report only. */
+  notABranch?: boolean;
   /** Workflow name and trigger, for the task message. */
   workflow?: string;
   /** The workflow that failed. Only its result on a fix commit counts as the fix's CI result. */

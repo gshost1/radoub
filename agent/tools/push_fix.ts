@@ -64,7 +64,9 @@ export default defineTool({
     return serialized(address, async () => {
       const run = getRunFor(address, ctx.session.id);
       if (killSwitchOn()) throw new Error("The operator has stopped the agent. Push nothing; write the report with what you found.");
-      if (run.reportOnly && !run.dryRun) throw new Error(`${run.branch} is the default branch; diagnose and report only.`);
+      if (run.reportOnly && !run.dryRun) {
+        throw new Error(run.notABranch ? `${run.branch} is not a branch (a tag, or deleted); diagnose and report only.` : `${run.branch} is the default branch; diagnose and report only.`);
+      }
       const proposal = run.proposal;
       if (!proposal) throw new Error("No proposed fix. Call propose_fix first.");
       if (run.fixShas.length >= MAX_FIX_ATTEMPTS) {

@@ -18,6 +18,12 @@ import { LocalStubSandbox } from "../lib/sandbox-local.ts";
 import { parseVercelSandboxConfig, resolveSandboxKind } from "../lib/sandbox-vercel.ts";
 
 const kind = resolveSandboxKind(process.env);
+
+// Bounded by `timeout`: a stuck command here must not hold the session's start.
+const VERCEL_BOOTSTRAP = `timeout 20 sh -c '${[
+  'command -v python >/dev/null || sudo -n ln -sf "$(command -v python3)" /usr/local/bin/python',
+  'command -v pip >/dev/null || sudo -n ln -sf "$(command -v pip3)" /usr/local/bin/pip',
+].join("; ")}'`;
 const vercel = kind === "vercel" ? parseVercelSandboxConfig(process.env, (path) => readFileSync(path, "utf8")) : undefined;
 
 export const environment =
@@ -29,7 +35,13 @@ export const environment =
 
 export default defineSandbox(async () => {
   if (kind === "local-stub") return (environment as ReturnType<typeof LocalStubSandbox.environment>).open();
-  if (kind === "vercel") return (environment as ReturnType<typeof VercelSandbox.environment>).open(vercel!.open);
+  if (kind === "vercel") {
+    const sandbox = await (environment as ReturnType<typeof VercelSandbox.environment>).open(vercel!.open);
+    // The image has python3 and pip3 but no `python` or `pip`; a model that tries those first
+    // concludes Python tooling is missing. Best effort: a failure here leaves the sandbox usable.
+    await Promise.resolve(sandbox.run({ command: VERCEL_BOOTSTRAP })).catch(() => undefined);
+    return sandbox;
+  }
   // The network stays open so tests can install dependencies; the limits narrow where it reaches.
   const sandbox = await (environment as ReturnType<typeof DockerSandbox.dockerfile>).open({ networkPolicy: "allow-all" });
   const hostname = await sandbox.run({ command: "cat /etc/hostname" });

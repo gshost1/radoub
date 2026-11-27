@@ -42,6 +42,8 @@ export interface RunState {
   attempt: number;
   branch: string;
   sha: string;
+  reportOnly?: boolean;
+  notABranch?: boolean;
   issueNumber?: number;
   fixShas: string[];
   dryRun?: boolean;
