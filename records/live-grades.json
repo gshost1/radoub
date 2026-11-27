@@ -1,0 +1,92 @@
+{
+  "about": "Live runs graded by grade-live.ts: radoub's report and patch, against what made CI green next on the same branch (the diff from the failing commit to the first green run of the same workflow, a rerun that passed on the same commit, or radoub's own fix when CI was green on it), by an independent grader model. Append-only; one entry per run and attempt.",
+  "grades": [
+    {
+      "repo": "gshost1/agent-desktop",
+      "public": true,
+      "runId": 45902779731,
+      "attempt": 1,
+      "workflow": "CI (pull_request)",
+      "outcome": "fix-green",
+      "gradedAt": "2026-11-27T22:52:44.112Z",
+      "failingSha": "6455c2313188ac91cd03ef4f5b54fa299ee8a994",
+      "truth": "fixed-by-radoub",
+      "answer": {
+        "runId": 45908463159,
+        "attempt": 1,
+        "sha": "6d757fb6efd4d8bd885e911e2e3c55630375f5a1"
+      },
+      "patch": "pushed",
+      "grade": "same-fix",
+      "note": "The diagnosis is correct: the test helper didn't parse fromJSON() matrix rows. The patch is identical to the answer key, and CI went green on it.",
+      "grader": {
+        "model": "claude-sonnet-5-5",
+        "tokens": {
+          "input": 3187,
+          "output": 69,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "costUsd": 0.007064
+      }
+    },
+    {
+      "repo": "gshost1/tabref",
+      "public": true,
+      "runId": 45911448153,
+      "attempt": 1,
+      "workflow": "CI (pull_request)",
+      "outcome": "no-fix",
+      "gradedAt": "2026-11-27T22:52:48.746Z",
+      "failingSha": "162608108fc9c334f606965d06d68851b7f7c9d2",
+      "truth": "fixed-by-commit",
+      "answer": {
+        "runId": 45911657894,
+        "attempt": 1,
+        "sha": "8f29c6942bd9aa697a95450adeaf46174cf01df8"
+      },
+      "patch": "proposed",
+      "grade": "right-cause",
+      "note": "Correct diagnosis: `holds_profile` is an unused import on non-Linux targets. The patch gates the top-level import with cfg(linux) instead of moving it into the test, and it was proposed but not pushed.",
+      "grader": {
+        "model": "claude-sonnet-5-5",
+        "tokens": {
+          "input": 2668,
+          "output": 88,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "costUsd": 0.006216
+      }
+    },
+    {
+      "repo": "gshost1/radoub",
+      "public": false,
+      "runId": 45976885252,
+      "attempt": 1,
+      "workflow": "CI (pull_request)",
+      "outcome": "no-fix",
+      "gradedAt": "2026-11-27T22:52:55.204Z",
+      "failingSha": "024eb90108d12fad5b03bedd3bdfd24ddb0db4d2",
+      "truth": "fixed-by-commit",
+      "answer": {
+        "runId": 45977485692,
+        "attempt": 1,
+        "sha": "b15077345172287833512ec6b29a19ea4db799b2"
+      },
+      "patch": "proposed",
+      "grade": "right-cause",
+      "note": "Correctly found that the check ran before the model received push_fix's refusal. But it proposed reverting pushPending instead of fixing the scenario's wait, and nothing was pushed.",
+      "grader": {
+        "model": "claude-sonnet-5-5",
+        "tokens": {
+          "input": 8796,
+          "output": 281,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "costUsd": 0.020402
+      }
+    }
+  ]
+}
