@@ -17,8 +17,12 @@ const results = existsSync(resultsPath) ? (JSON.parse(readFileSync(resultsPath, 
 
 const history = JSON.parse(readFileSync(join(root, "records", "history.json"), "utf8")) as History;
 // The newest evaluation on real failures: records/eval-<date>.json.
-const evals = readdirSync(join(root, "records")).filter((f) => /^eval-.*\.json$/.test(f)).sort();
-const liveEval = evals.length ? (JSON.parse(readFileSync(join(root, "records", evals.at(-1)!), "utf8")) as EvalRecord) : undefined;
+// Newest by its own date field; a tie goes to the file name that sorts last.
+const evals = readdirSync(join(root, "records"))
+  .filter((f) => /^eval-.*\.json$/.test(f))
+  .map((f) => ({ f, record: JSON.parse(readFileSync(join(root, "records", f), "utf8")) as EvalRecord }))
+  .sort((a, b) => a.record.date.localeCompare(b.record.date) || a.f.localeCompare(b.f));
+const liveEval = evals.at(-1)?.record;
 
 const before = readFileSync(readmePath, "utf8");
 const sections: [string, string][] = [

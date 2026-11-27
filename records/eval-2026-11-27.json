@@ -5,7 +5,7 @@
   "eve": "1.4.0",
   "radoub": "0e56cf4",
   "sandbox": "Vercel Sandbox (1 vCPU)",
-  "grader": "Each report and patch was graded by an independent Claude agent against the owner's own later fix (the diff from the failing commit to the first green run of the same workflow on the same branch), or against a rerun that passed on the same commit.",
+  "grader": "Each report and patch was graded by an independent Claude agent against what made CI green next: the diff from the failing commit to the first green run of the same workflow on the same branch, or a rerun that passed on the same commit. In 15 cases that diff is the owner's own work; in one it is radoub's earlier live fix, which CI confirmed green.",
   "prices": {
     "input": 2,
     "cacheRead": 0.1,
@@ -147,7 +147,7 @@
       "public": true,
       "runId": 45902779731,
       "workflow": "CI",
-      "truth": "fixed-by-commit",
+      "truth": "fixed-by-radoub",
       "grade": "same-fix",
       "verification": "verified-locally",
       "tokens": {
@@ -271,9 +271,9 @@
       "note": "Correctly found no code change behind the Windows download test failure and pushed nothing; the next green came with bench-only changes."
     },
     {
-      "repo": "gshost1/etiage",
+      "repo": "private-1",
       "public": false,
-      "runId": 45334874700,
+      "runId": 0,
       "workflow": "CI",
       "truth": "fixed-by-commit",
       "grade": "same-fix",
@@ -287,9 +287,9 @@
       "note": "Same stale-assertion cause and the same updated phrase; the owner also pinned two more new phrases."
     },
     {
-      "repo": "gshost1/radoub",
+      "repo": "private-2",
       "public": false,
-      "runId": 45519102596,
+      "runId": 0,
       "workflow": "CI",
       "truth": "fixed-by-commit",
       "grade": "same-fix",

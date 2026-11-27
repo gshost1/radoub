@@ -29,8 +29,16 @@ const OUTCOME_MEANING: Record<Outcome, string> = {
   "agent-error": "The agent could not finish; the host wrote the report",
 };
 
+/** One table cell from untrusted text: one line, no HTML (a stray end marker would break regeneration). */
 function cell(text: string): string {
-  return text.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\|/g, "\\|")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function median(values: number[]): number | undefined {
@@ -205,8 +213,11 @@ export interface EvalRecord {
     public: boolean;
     runId: number;
     workflow: string;
-    /** What happened in the real history: a later commit fixed it, or a rerun of the same commit passed. */
-    truth: "fixed-by-commit" | "rerun-green";
+    /**
+     * What happened in the real history: a later commit of the owner's fixed it, a rerun of the same
+     * commit passed, or radoub's own live fix did (and CI was green on it).
+     */
+    truth: "fixed-by-commit" | "rerun-green" | "fixed-by-radoub";
     grade: EvalGrade;
     verification: string;
     tokens: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
@@ -234,6 +245,9 @@ export function evalCostUsd(t: EvalRecord["cases"][number]["tokens"], p: EvalRec
 
 /** The evaluation on real failures: grades, verification, tokens and cost, then one line per case. */
 export function liveEvalSection(e: EvalRecord): string {
+  for (const c of e.cases) {
+    if (!(EVAL_GRADES as readonly string[]).includes(c.grade)) throw new Error(`Unknown grade "${c.grade}" in the evaluation record.`);
+  }
   const n = e.cases.length;
   const count = (g: EvalGrade) => e.cases.filter((c) => c.grade === g).length;
   const verified = e.cases.filter((c) => c.verification === "verified-locally").length;
@@ -244,7 +258,7 @@ export function liveEvalSection(e: EvalRecord): string {
   const uncached = e.cases.reduce((s, c) => s + (c.tokens.input * e.prices.input + c.tokens.output * e.prices.output) / 1e6, 0);
   const rows = e.cases.map((c, i) => {
     const where = c.public ? `[${cell(c.repo)} #${c.runId}](https://github.com/${c.repo}/actions/runs/${c.runId})` : "a private repository";
-    const fixed = c.truth === "rerun-green" ? "rerun passed" : "later commit";
+    const fixed = c.truth === "rerun-green" ? "rerun passed" : c.truth === "fixed-by-radoub" ? "radoub's live fix, CI green" : "owner's commit";
     return `| ${where} | ${cell(c.workflow)} | ${fixed} | \`${c.grade}\` | ${cell(c.verification)} | ${c.tokens.input.toLocaleString("en-US")} | $${costs[i]!.toFixed(2)} | ${cell(c.note)} |`;
   });
   const repos = new Set(e.cases.map((c) => c.repo)).size;
@@ -265,7 +279,7 @@ export function liveEvalSection(e: EvalRecord): string {
     "",
     `Prices: ${e.prices.source}.`,
     "",
-    "| Run | Workflow | What fixed it | Grade | Verification | Input tokens | Cost | Note |",
+    "| Run | Workflow | What made it green | Grade | Verification | Input tokens | Cost | Note |",
     "|---|---|---|---|---|---:|---:|---|",
     ...rows,
   ].join("\n");

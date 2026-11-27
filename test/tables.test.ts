@@ -97,3 +97,14 @@ test("the live evaluation counts grades, costs each case from its tokens, and na
   assert.doesNotMatch(text, /acme\/secret/, "a private repository is counted, not named");
   assert.match(text, /n \\\| 1/, "cells are escaped");
 });
+
+test("model-written eval notes cannot break the README, and an unknown grade is refused", () => {
+  const prices = { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, source: "p" };
+  const base = { date: "2026-11-27", model: "m", eve: "1.4.0", radoub: "abc", sandbox: "s", grader: "g", prices };
+  const one = (over: Record<string, unknown>) => ({ repo: "acme/x", public: true, runId: 1, workflow: "CI", truth: "fixed-by-commit", grade: "same-fix", verification: "unverified", tokens: { input: 1, output: 1 }, note: "n", ...over });
+  const text = liveEvalSection({ ...base, cases: [one({ note: "a <!-- generated:live-eval:end --> b \\| c", truth: "fixed-by-radoub" })] } as EvalRecord);
+  assert.doesNotMatch(text, /<!--/, "no HTML comment survives");
+  assert.match(text, /&lt;!-- generated:live-eval:end --&gt;/);
+  assert.match(text, /radoub's live fix, CI green/);
+  assert.throws(() => liveEvalSection({ ...base, cases: [one({ grade: "mostly-right" })] } as EvalRecord), /Unknown grade "mostly-right"/);
+});
