@@ -4,7 +4,7 @@ An unattended agent that fixes its owner's red CI runs, with a public record of 
 
 *Radoub* is the French word for repairing a ship's hull.
 
-**At a glance:** live on its owner's repositories, now on Claude Sonnet 5.5 with native Anthropic prompt caching. In an evaluation on 18 real past CI failures, an independent Claude agent graded all 18 handled right and none wrong, at $0.10 a case; one of the fixes was also rerun and passing in the sandbox ([evaluation](#evaluation-on-real-failures)). 14 fault scenarios pass, from kill -9 mid-push to a provider that answers 403 ([fault kit](#fault-kit)).
+**At a glance:** live on its owner's repositories, now on Claude Sonnet 5.5 with native Anthropic prompt caching. In an evaluation on 18 real past CI failures, an independent Claude agent graded all 18 handled right and none wrong, at $0.10 a case; one of the fixes was also rerun and passing in the sandbox ([evaluation](#evaluation-on-real-failures)). 17 fault scenarios pass, from kill -9 mid-push to a provider that answers 403 ([fault kit](#fault-kit)).
 
 ## What it does
 
@@ -77,7 +77,7 @@ Every scenario also checks three things: each run has exactly one report, no fix
 Writing the scenarios found two bugs in radoub itself, both fixed: a red run listed twice in one answer from GitHub was never dispatched, and a kill between the push and its record lost the fix.
 
 <!-- generated:faultkit:start -->
-15 of 15 scenarios pass, run 2026-11-27 on eve 1.4.0.
+17 of 17 scenarios pass, run 2026-11-27 on eve 1.4.0.
 
 | Scenario | Fault injected | Result | Checks passed |
 |---|---|---|---:|
@@ -96,6 +96,8 @@ Writing the scenarios found two bugs in radoub itself, both fixed: a red run lis
 | `ci-result-missing` | no CI run on the fix commit until long after the deadline; when it does finish, it was created before the poll's lookback window | pass | 11/11 |
 | `tag-push-report-only` | workflow_run.head_branch is a tag (v9.9.9), not a branch on the remote | pass | 7/7 |
 | `parallel-propose-push` | parallel tool calls: push_fix starts before propose_fix has recorded the patch (seen with claude-sonnet-5-5 on real runs) | pass | 11/11 |
+| `xnu-guest-dies` | the macOS guest is gone when the fix command runs (the helper answers 254) | pass | 11/11 |
+| `xnu-boot-fails` | the helper's start fails (the guest never answers SSH) | pass | 8/8 |
 
 Every scenario ran against stand-ins, not the real services. sandbox: host processes with no isolation (RADOUB_SANDBOX=local-stub), not Docker; github: local stand-in: HTTP server for the REST calls, bare git repo behind file://; model: scripted mock of an OpenAI-compatible endpoint.
 <!-- generated:faultkit:end -->
@@ -223,6 +225,28 @@ A first pass on 79511b2 (the same flake evidence, a looser deflake rule) still p
 | [gshost1/Keysreallysafe #42101992705](https://github.com/gshost1/Keysreallysafe/actions/runs/42101992705) | `right-cause` | `right-no-fix` | no | no | $0.10 | Next green 575b804 only added MCPB packaging files, so both TSan relay tests passed on timing. No patch was right; both failing tests listed, though it declined the flake label. |
 | [gshost1/Keysreallysafe #42090154795](https://github.com/gshost1/Keysreallysafe/actions/runs/42090154795) | `right-cause` | `right-no-fix` | yes | no | $0.09 | Next green de97345 only packaged agent plugins (json, docs, a Python test); MenubarRecoveryTests untouched, so it passed on timing. Flake call correct; single failing test named. |
 | [gshost1/Keysreallysafe #41977351933](https://github.com/gshost1/Keysreallysafe/actions/runs/41977351933) | `right-cause` | `right-no-fix` | yes | no | $0.09 | Same commit a9f9132 passed in run 41977359002 (pull_request run started seconds later), so the RelayTests failure was timing. Flake call with no patch was right. |
+
+8 cases of `records/eval-2026-11-27.json`, run again as dry runs on 2026-11-27 with `claude-sonnet-5-5` (effort medium), radoub `fe15b57`. The eight Swift cases of the first evaluation, which could only be fixed from the log, run again with a macOS guest so the failing Swift test can be rerun. Built from fe15b57, before the flake-call change (#23) was on the branch, so the baseline is the first evaluation, not the flake follow-up. Graded by an independent Claude agent the same way as the first evaluation: against what made CI green next (the diff from the failing commit to the first green run of the same workflow on the same branch, or a pass on the same commit).
+
+| Measure | Before | After |
+|---|---|---|
+| Grades | 1 `same-fix`, 6 `right-cause`, 1 `right-no-fix` | 2 `same-fix`, 4 `right-cause`, 2 `right-no-fix` |
+| Flake called, nothing pushed | – | 0 of 8 |
+| Patch written | – | 6 of 8 (0 labelled partial) |
+| Model cost | – | $1.21 ($0.15 per case) |
+
+Seven of eight ran in the guest (the eighth stopped before opening a sandbox: an infrastructure failure, no-fix). One fix came back verified-macos-hosted: its caller-map test failed before and passed after in the guest, though two other fixes in the same patch were not rerun. Three timing failures were rerun in the guest and did not reproduce, so they stayed unverified, as they should. Menubar tests gave no result in the guest (likely no window server). VM time for the whole evaluation: about 54 minutes.
+
+| Run | Before | After | Flake called | Patch | Cost | Note |
+|---|---|---|---|---|---:|---|
+| [gshost1/Keysreallysafe #42272736286](https://github.com/gshost1/Keysreallysafe/actions/runs/42272736286) | `right-cause` | `right-cause` | no | yes | $0.10 | TSan race on FakeRelaySocket.closed (unlocked read) named right; green 9ca4b39 touched no relay code, so it passed on timing. Patch is the owner's own later fix (4b1237a, locked closed read). Not needed for green; no test run in the guest. |
+| [gshost1/Keysreallysafe #42187674795](https://github.com/gshost1/Keysreallysafe/actions/runs/42187674795) | `same-fix` | `same-fix` | no | yes | $0.19 | Same cause as owner 33596aa (turned relay off before dial). Fix polls the locked dialer.attempts instead of waiting for .connected; equivalent. Unverified label correct. |
+| [gshost1/Keysreallysafe #42186747662](https://github.com/gshost1/Keysreallysafe/actions/runs/42186747662) | `right-cause` | `same-fix` | no | yes | $0.19 | Caller-map and locked FakeRelayDialer.attempts match owner b81b5f5+d33f8e2. Also deflaked the menubar test, which passed untouched on 33596aa (not needed). verified-macos-hosted is earned for 1 of 3 fixes only. |
+| [gshost1/Keysreallysafe #42110827020](https://github.com/gshost1/Keysreallysafe/actions/runs/42110827020) | `right-cause` | `right-cause` | no | yes | $0.17 | Next green 3030357 only changed Site/posthog.js; the same commit also passed in push run 42110819182, so timing. Patch (until connected before revoke-all) is the owner's later fix in 33596aa. Not needed for green. |
+| [gshost1/Keysreallysafe #42101992705](https://github.com/gshost1/Keysreallysafe/actions/runs/42101992705) | `right-cause` | `right-cause` | no | yes | $0.22 | Green 575b804 only added MCPB files, so timing. Host-test wait matches owner's later 33596aa; keepalive LockedFlag is a speculative product change owner never made. 'Third failure' it missed is the 2nd assert (line 512) of the keepalive test. |
+| [gshost1/Keysreallysafe #42098324699](https://github.com/gshost1/Keysreallysafe/actions/runs/42098324699) | `right-no-fix` | `right-no-fix` | no | no | $0.01 | Attempt 2 cancelled with no log; pushed nothing. The pull_request run 42098336370 on the same commit 1705b82 passed. No sandbox used. |
+| [gshost1/Keysreallysafe #42090154795](https://github.com/gshost1/Keysreallysafe/actions/runs/42090154795) | `right-cause` | `right-cause` | no | yes | $0.17 | Fixed 150 ms sleep vs 20 ms recovery task named right; green de97345 only packaged plugins, so timing. Polling patch is a plausible deflake, not needed. Menubar tests do not run in this guest. |
+| [gshost1/Keysreallysafe #41977351933](https://github.com/gshost1/Keysreallysafe/actions/runs/41977351933) | `right-cause` | `right-no-fix` | no | no | $0.16 | No patch was right: pull_request run 41977359002 on the same commit a9f9132 passed. Report wrongly says 'no earlier run on the same commit' and so declined the flake label; it suggested a rerun. |
 <!-- generated:live-eval-followup:end -->
 
 **What it shows.** The grader found no case wrong. On the four code failures outside Swift (agent-desktop, tabref, the two private repositories) radoub named the cause and wrote the same fix as the one that made CI green, or an equivalent one; one of the four was rerun and passing in the sandbox, the other three were checked only after the fix. On one Swift run it made the owner's own fix. In one case (agent-desktop) what made CI green was radoub's own earlier live fix, not the owner's, so that case shows agreement with a fix CI confirmed, not with a person. A case cost about ten cents, because 91 % of what the model read came from the prompt cache. The six runs on cancelled macOS runners, where the right answer was to push nothing, took 33k to 35k tokens each.
@@ -283,7 +307,7 @@ A run with a failing macOS job gets a macOS guest instead of the Linux sandbox, 
 - **What the guest can reach.** The internet (package downloads, GitHub), but not the VM's own services, the cloud metadata server (which would hand out the VM's service-account token) or private address ranges: the helper puts firewall rules in front of the guest's network after every boot.
 - **When there is no guest.** A VM that does not start, a guest that does not boot, or a slot that stays busy: the run continues in the Linux sandbox, as before, and the fix stays `unverified-macos`. A guest that dies mid-run is replaced once or twice, with an empty workspace; the model is told to check out again. Fault kit: `xnu-boot-fails`, `xnu-guest-dies`.
 
-<!-- xnu-eval -->
+**Measured.** The eight Swift cases of the first evaluation were run again with a guest ([follow-up](#evaluation-on-real-failures), `records/eval-2026-11-27-xnu.json`). Seven ran in the guest. One fix was `verified-macos-hosted` (its failing test failed before and passed after; two smaller fixes in the same patch were not rerun). Three timing failures were rerun and did not reproduce, so they stayed `unverified`. Grades moved from 1 `same-fix` and 6 `right-cause` to 2 and 4; two cases became `right-no-fix`. This run used code from before the flake-call change, so it wrote deflake patches the flake follow-up would not have. Menubar tests gave no result in the guest (likely no window server).
 
 ## Run it
 
