@@ -1,6 +1,6 @@
 // One sandbox environment that picks, per session, where the session's commands run: the Linux
 // sandbox (Docker, Vercel or the test stub) for most runs, a macOS guest (lib/sandbox-xnu.ts) for a
-// run whose failing jobs are all macOS.
+// run with a failing macOS job.
 //
 // eve lets a sandbox file export one environment, so the choice lives inside a provider that wraps
 // the Linux one. It reaches the wrapped provider's lifecycle through eve's provider-runtime symbol;
@@ -41,10 +41,14 @@ interface Job {
   labels: string[];
 }
 
-/** True when the run's failing jobs are all macOS: then only a macOS guest can rerun them. */
+/**
+ * True when a failing job runs on macOS: only a macOS guest can rerun it. A Linux job failing
+ * beside it is often a gate that failed because the macOS job did, and most of what a Linux job
+ * runs (Node, Python, Go, Rust) runs on macOS too.
+ */
 export function failingJobsNeedMacos(jobs: Job[]): boolean {
   const { failed } = selectFailedJobs(jobs);
-  return failed.length > 0 && failed.every((job) => runnerKind(job.labels) === "macos");
+  return failed.some((job) => runnerKind(job.labels) === "macos");
 }
 
 async function runForSession(sessionId: string): Promise<RunRecord | undefined> {

@@ -195,13 +195,16 @@ def sudo(*cmd):
 
 def guest_firewall():
     """Idempotent: (re)builds the two chains and hooks them in for traffic from the guest NIC."""
+    # Run after the boot: the boot's vm-net-up.sh inserts its own ACCEPT for the guest NIC at the top
+    # of FORWARD, so these jumps are (re)inserted above it every time.
     for chain, parent in ((FWD_CHAIN, "FORWARD"), (IN_CHAIN, "INPUT")):
         sudo("iptables", "-N", chain)
         sudo("iptables", "-F", chain)
-        if sudo("iptables", "-C", parent, "-i", GUEST_NET, "-j", chain).returncode != 0:
-            r = sudo("iptables", "-I", parent, "1", "-i", GUEST_NET, "-j", chain)
-            if r.returncode != 0:
-                fail(1, f"guest firewall: {r.stderr.strip()[:200]}")
+        while sudo("iptables", "-D", parent, "-i", GUEST_NET, "-j", chain).returncode == 0:
+            pass
+        r = sudo("iptables", "-I", parent, "1", "-i", GUEST_NET, "-j", chain)
+        if r.returncode != 0:
+            fail(1, f"guest firewall: {r.stderr.strip()[:200]}")
     rules = [[FWD_CHAIN, "-d", net, "-j", "DROP"] for net in FWD_DROP]
     rules += [
         [IN_CHAIN, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"],
@@ -245,8 +248,8 @@ def v_start(rd, a, sid):
         host = rd.RealHost(a)
         if host.xnu_loaded():
             host.reap_stale(a.shm_dir)
-        guest_firewall()
         os.makedirs(a.shm_dir, mode=0o700, exist_ok=True)
+        os.makedirs(a.log_dir, mode=0o700, exist_ok=True)
         sup = rd.Supervisor(a, host)
         sup.check_golden()
         job_id = f"radoub-{int(time.time())}-{os.getpid()}"
@@ -261,6 +264,11 @@ def v_start(rd, a, sid):
         record.update(ip=ip, base_loop=res.base_loop, cow_loop=res.cow_loop, dm_active=res.dm_active,
                       booted=res.booted)
         write_state(record)
+        try:
+            guest_firewall()
+        except Refused:
+            teardown(rd, a, record)
+            raise
         r = ssh_guest(rd, a, ip, f"mkdir -p {GUEST_WORKSPACE} {GUEST_EXEC_DIR}", stdin=subprocess.DEVNULL,
                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
         if r.returncode != 0:
@@ -308,9 +316,10 @@ def v_exec(rd, a, sid, data):
     timeout = max(1, min(timeout, MAX_EXEC_S))
     pid_file = f"{GUEST_EXEC_DIR}/{exec_id}"
     exports = "".join(f"export {k}={shlex.quote(v)}; " for k, v in env.items())
-    # Job control gives the command its own process group, so `kill` ends all of it.
+    # Job control gives the command its own process group, so `kill` ends all of it; it is turned
+    # off again at once, so bash prints no job notices.
     remote = (f"cd {shlex.quote(cwd)} || exit 1; {exports}set -m; "
-              f"/bin/bash -lc {shlex.quote(cmd)} <&0 & _p=$!; echo $_p > {pid_file}; "
+              f"/bin/bash -lc {shlex.quote(cmd)} <&0 & _p=$!; set +m; echo $_p > {pid_file}; "
               f"wait $_p; _rc=$?; rm -f {pid_file}; exit $_rc")
     stop = threading.Event()
 

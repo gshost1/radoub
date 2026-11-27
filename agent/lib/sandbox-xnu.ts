@@ -13,7 +13,8 @@
 // radoub that crashed does not leave it billing.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, createSign, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 
@@ -153,6 +154,22 @@ export function sshArgv(transport: Extract<XnuConfig["transport"], { kind: "ssh"
   ];
 }
 
+/**
+ * A private directory for ssh's control sockets. A socket path must stay under 108 bytes, so it is
+ * short and outside the state dir; it must be ours alone, since whoever can open the socket can
+ * run helper verbs as radoub.
+ */
+function controlDir(): string {
+  const base = process.env.XDG_RUNTIME_DIR?.trim() || tmpdir();
+  const dir = join(base, `radoub-xnu-${createHash("sha256").update(stateDir()).digest("hex").slice(0, 10)}`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  if (!st.isDirectory() || st.uid !== process.getuid?.() || (st.mode & 0o077) !== 0) {
+    throw new Error(`${dir} is not a private directory of this user; refusing to put ssh control sockets there.`);
+  }
+  return dir;
+}
+
 export function makeHelper(config: Pick<XnuConfig, "transport">): Helper {
   const transport = config.transport;
   // Only what ssh needs; nothing of radoub's environment reaches the helper.
@@ -164,9 +181,7 @@ export function makeHelper(config: Pick<XnuConfig, "transport">): Helper {
         const [command, ...rest] = transport.command;
         return spawn(command!, rest, { env: { ...env, SSH_ORIGINAL_COMMAND: [verb, ...args].join(" ") }, stdio });
       }
-      const controlDir = join(stateDir(), "xnu-ssh");
-      mkdirSync(controlDir, { recursive: true, mode: 0o700 });
-      return spawn("ssh", sshArgv(transport, controlDir, ip, verb, args), { env, stdio });
+      return spawn("ssh", sshArgv(transport, controlDir(), ip, verb, args), { env, stdio });
     },
   };
 }
@@ -225,8 +240,10 @@ export class XnuManager {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly pollMs: number;
+  private readonly options: XnuManagerOptions;
 
-  constructor(private readonly options: XnuManagerOptions) {
+  constructor(options: XnuManagerOptions) {
+    this.options = options;
     this.log = options.log ?? ((line) => console.error(`xnu: ${line}`));
     this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
@@ -252,8 +269,9 @@ export class XnuManager {
     const { vm, helper } = this.options;
     const deadline = this.now() + 10 * 60_000;
     let asked = false;
+    let last = "";
     for (;;) {
-      if (this.now() > deadline) throw new Error("the macOS VM did not come up within 10 minutes");
+      if (this.now() > deadline) throw new Error(`the macOS VM did not come up within 10 minutes${last ? ` (helper: ${last})` : ""}`);
       const { status, ip } = await vm.get();
       if (status === "RUNNING" && ip) {
         this.ours = true;
@@ -262,6 +280,7 @@ export class XnuManager {
           this.ip = ip;
           return ip;
         }
+        last = `exit ${r.code} ${r.stderr.trim().slice(-200)}`;
       } else if ((status === "TERMINATED" || status === "STOPPED") && !asked) {
         this.log("starting the VM");
         await vm.start();

@@ -8,7 +8,7 @@
 //   local-stub  host processes in a temp directory, NO isolation; tests and the fault kit only.
 //               Refused unless RADOUB_TEST_MODE=1.
 //
-// With RADOUB_XNU_INSTANCE set (run time only), a run whose failing jobs are all macOS gets a macOS
+// With RADOUB_XNU_INSTANCE set (run time only), a run with a failing macOS job gets a macOS
 // guest on the xnulinux VM instead (see lib/sandbox-xnu.ts); every other run, and a macOS run whose
 // guest cannot be had, gets the Linux provider. The routing provider is always there, so one build
 // serves both.
