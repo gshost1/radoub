@@ -109,3 +109,10 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   them; the instructions now list what is installed and how to install Rust, a C toolchain and
   more, measured at 10 s and 2 min); `get_failure` showed only the log tail, so a failing test named
   far above the summary was missed (it now also returns the failure-looking lines above the tail).
+- Watching the 18-case eval (2026-11-27) found two more, fixed in PR 16: Sonnet sends propose_fix,
+  push_fix and write_report in one step and eve runs them at once, so push_fix found no proposal
+  (4 of 6 runs in one batch lost a round trip) and a report could describe a push not made yet.
+  The run's state-changing tools now take effect in call order; the approval check still runs on
+  the patch as recorded, so a weakened test sent the same way is refused (fault kit:
+  `parallel-propose-push`). And the model timeout was a total limit that also covered reading a
+  streamed answer; it is now an idle limit (no headers, or no new bytes, for that long).

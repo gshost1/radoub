@@ -9,6 +9,7 @@ import { fixesOnBranch, MAX_FIX_ATTEMPTS } from "../lib/filter.ts";
 import { commitAndPush } from "../lib/git.ts";
 import { killSwitchOn } from "../lib/lifecycle.ts";
 import { getRunFor, loadState, saveDryRunFile, updateState } from "../lib/state.ts";
+import { inRunOrder } from "../lib/run-lock.ts";
 
 /** The identity POST /ci/approve answers with. Only it may approve or deny a push. */
 export const OPERATOR_AUTH = {
@@ -18,18 +19,16 @@ export const OPERATOR_AUTH = {
   attributes: {},
 } as const;
 
-// One push at a time per run, whatever the number of module instances in the process.
-const LOCKS = Symbol.for("radoub.push.locks");
-const shared = globalThis as unknown as Record<symbol, Map<string, Promise<unknown>> | undefined>;
-
-function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
-  const locks = (shared[LOCKS] ??= new Map());
-  const next = (locks.get(key) ?? Promise.resolve()).then(work, work);
-  locks.set(
-    key,
-    next.catch(() => {}),
-  );
-  return next;
+/** Runs `work` and records that push_fix ran to an end, whatever the end (see pushPending). */
+async function tried<T>(address: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } finally {
+    await updateState((s) => {
+      const r = s.runs[address];
+      if (r) r.pushTriedAt = new Date().toISOString();
+    }).catch(() => undefined);
+  }
 }
 
 export default defineTool({
@@ -61,7 +60,9 @@ export default defineTool({
         : { status: "rejected", reason: "Only the operator can approve a push." },
   },
   execute({ run: address }, ctx) {
-    return serialized(address, async () => {
+    // After a propose_fix sent in the same step. The approval check below is made against the
+    // proposal as it is now, so waiting can never push a patch nobody approved.
+    return inRunOrder(address, () => tried(address, async () => {
       const run = getRunFor(address, ctx.session.id);
       if (killSwitchOn()) throw new Error("The operator has stopped the agent. Push nothing; write the report with what you found.");
       if (run.reportOnly && !run.dryRun) {
@@ -130,6 +131,6 @@ export default defineTool({
         files: proposal.files,
         ...(adopted ? { note: "This fix was already pushed by an earlier call." } : {}),
       };
-    });
+    }));
   },
 });

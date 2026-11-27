@@ -259,6 +259,8 @@ export default defineChannel<undefined, void, { address: string }>({
           if (sha && event.data.outcome === "accepted") run.approvedSha256 = sha;
           if (sha && event.data.outcome === "declined") run.deniedSha256 = [...(run.deniedSha256 ?? []), sha].slice(-20);
           delete run.approval;
+          // A decision ends the wait for this push, whether or not it goes ahead.
+          run.pushTriedAt = new Date().toISOString();
         });
       });
     },

@@ -4,7 +4,8 @@ import { z } from "zod";
 import { settleOutcome } from "../lib/ledger.ts";
 import { reportBody, reportLabels, reportTitle, VERIFICATION, type Verification } from "../lib/report.ts";
 import { upsertRunReport } from "../lib/reports.ts";
-import { getRunFor, updateState } from "../lib/state.ts";
+import { getRun, getRunFor, updateState } from "../lib/state.ts";
+import { afterPendingPush, inRunOrder } from "../lib/run-lock.ts";
 
 export default defineTool({
   description:
@@ -21,23 +22,28 @@ export default defineTool({
       .describe("Only with no-fix: true when the failure is a flake and you have the evidence (a pass on the same commit, or the same failure on unrelated commits)"),
   }),
   async execute({ run: address, summary, diagnosis, verification, verificationNotes, flake }, ctx) {
-    const run = getRunFor(address, ctx.session.id);
-    if (run.approval) throw new Error("A fix of this run is waiting for a person's decision. Write the report after push_fix returns.");
-    const title = reportTitle(run, summary);
-    const body = reportBody(run, { diagnosis, verification, verificationNotes });
-    const labels = reportLabels(run, verification, flake);
-    const { where, updated } = await upsertRunReport(address, { title, body, labels });
-    await updateState((s) => {
-      const r = s.runs[address]!;
-      r.reported = true;
-      r.verification = verification;
-      r.flake = flake === true && r.fixShas.length === 0;
-      if (r.ci?.conclusion === "failure" && r.ci.sha === r.fixShas.at(-1)) r.reportedAfterRedCi = true;
-      // The model's report replaces any error the host recorded for this run.
-      delete r.pendingError;
-      delete r.nudge;
+    // A push_fix sent in the same step goes first: the report must describe what was pushed.
+    getRunFor(address, ctx.session.id);
+    await afterPendingPush(address, () => getRun(address));
+    return inRunOrder(address, async () => {
+      const run = getRunFor(address, ctx.session.id);
+      if (run.approval) throw new Error("A fix of this run is waiting for a person's decision. Write the report after push_fix returns.");
+      const title = reportTitle(run, summary);
+      const body = reportBody(run, { diagnosis, verification, verificationNotes });
+      const labels = reportLabels(run, verification, flake);
+      const { where, updated } = await upsertRunReport(address, { title, body, labels });
+      await updateState((s) => {
+        const r = s.runs[address]!;
+        r.reported = true;
+        r.verification = verification;
+        r.flake = flake === true && r.fixShas.length === 0;
+        if (r.ci?.conclusion === "failure" && r.ci.sha === r.fixShas.at(-1)) r.reportedAfterRedCi = true;
+        // The model's report replaces any error the host recorded for this run.
+        delete r.pendingError;
+        delete r.nudge;
+      });
+      await settleOutcome(address);
+      return run.dryRun ? { dryRun: true, saved: where } : { issue: where, updated };
     });
-    await settleOutcome(address);
-    return run.dryRun ? { dryRun: true, saved: where } : { issue: where, updated };
   },
 });

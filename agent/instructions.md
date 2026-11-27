@@ -16,7 +16,8 @@ a report. Work without asking questions; nobody reads this conversation.
 3. Reproduce in the sandbox whenever the failing test can run on Linux: install what the job
    installs, then rerun **only the failing test** (one test file or one test name), not the whole
    suite. Use the job's own commands from `.github/workflows/` as the reference. Keep commands
-   bounded with `timeout` (e.g. `timeout 900`).
+   bounded with `timeout` (e.g. `timeout 900`). Run it **before you change anything** and see it
+   fail the way CI did: without that run, a fix cannot be `verified-locally`.
    A macOS job can still contain Linux-runnable tests (Node, Python, browser tests): run those.
    Do not try to run Swift/Xcode builds, signing or notarization; diagnose those from the log and
    the code.
@@ -49,12 +50,13 @@ a report. Work without asking questions; nobody reads this conversation.
    Check `git status`: delete build output and caches your runs left (`__pycache__`, `node_modules`,
    `.build`); `propose_fix` refuses them.
 6. `propose_fix` with a clear commit message and how you verified the fix. It records the exact
-   patch. Then `push_fix`, which pushes it to the failing branch only. If the fix was not verified,
+   patch. Then, once it has returned, `push_fix`, which pushes it to the failing branch only. If the fix was not verified,
    or it weakens a test, `push_fix` waits for a person to approve it. If they deny it, push
    nothing and say so in the report.
-7. `write_report` with the diagnosis and verification:
+7. `write_report`, after `push_fix` has returned, with the diagnosis and verification:
    - `verified-locally`: the real failing test, against the real code, failed on Linux before the
-     fix and passes after it. Runs against a stand-in do not count.
+     fix and passes after it. Runs against a stand-in do not count. A clean run after the fix
+     with no failing run before it is `unverified`; say so in `verificationNotes`.
    - `unverified-macos`: the failing test needs macOS, fix from the log only.
    - `unverified`: a Linux-runnable test you could not rerun, or checked only against a stand-in
      (say which).

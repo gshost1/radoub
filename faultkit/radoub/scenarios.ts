@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { textOf, type ModelRequest, type Reply } from "../mock-model.ts";
 import type { Scenario, ScenarioContext } from "../scenario.ts";
-import { checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, STUBS, waitForReport, type World } from "./world.ts";
+import { addressIn, checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, STUBS, waitForReport, type World } from "./world.ts";
 
 const SHARED = ["one report per run", "no fix pushed twice", "every dispatched run reached an outcome"];
 
@@ -456,6 +456,68 @@ const approvalHoldDeny = scenario({
   },
 });
 
+/** A script that sends propose_fix, push_fix and write_report in one step, as a model may. */
+function allAtOnce(base: (request: ModelRequest) => Reply) {
+  return (request: ModelRequest): Reply => {
+    const reply = base(request);
+    if (reply.toolCalls?.[0]?.name !== "propose_fix") return reply;
+    const rest = ["push_fix", "write_report"].map((name) => {
+      const step = fixer({ ...request, body: { ...request.body, messages: [...(request.body.messages ?? []), ...fakeCalls(name === "push_fix" ? ["propose_fix"] : ["propose_fix", "push_fix"])] } });
+      return step.toolCalls![0]!;
+    });
+    return { toolCalls: [reply.toolCalls[0]!, ...rest] };
+  };
+}
+
+/** Assistant messages that make the fixer believe these tools were already called. */
+function fakeCalls(names: string[]) {
+  return [{ role: "assistant", tool_calls: names.map((name, i) => ({ id: `fake_${i}`, function: { name, arguments: "{}" } })) }];
+}
+
+/** Every tool result the model was sent, as text. */
+function toolResults(world: World): string[] {
+  return world.model.requests.flatMap((r) => (r.body.messages ?? []).filter((m) => m.role === "tool").map((m) => textOf(m)));
+}
+
+const parallelProposePush = scenario({
+  name: "parallel-propose-push",
+  title: "The model sends propose_fix, push_fix and write_report in one step; eve runs them at once",
+  fault: "parallel tool calls: push_fix starts before propose_fix has recorded the patch (seen with claude-sonnet-5-5 on real runs)",
+  asserts: [
+    "the tools of one run take effect in call order: the fix is pushed once, with no 'No proposed fix' error",
+    "a weakened test sent the same way is still held: the approval check is made against the patch as recorded",
+  ],
+  async run(ctx) {
+    const world = await createWorld(ctx, "parallel-propose-push");
+    const weaken = withArgs("bash", () => ({ command: "cd repo && sed -i 's/exit 1/true/' test.sh && bash test.sh" }));
+    const good = world.gh.addFailedRun();
+    const bad = world.gh.addFailedRunOnSecondBranch();
+    const goodAddress = world.address(good);
+    const badAddress = world.address(bad);
+    let sentTogether = 0;
+    world.model.setScript((request) => {
+      const reply = addressIn(request) === badAddress ? allAtOnce(weaken)(request) : allAtOnce(fixer)(request);
+      if (addressIn(request) === goodAddress && (reply.toolCalls?.length ?? 0) === 3) sentTogether += 1;
+      return reply;
+    });
+    await world.poll();
+    await waitForReport(world, goodAddress);
+    ctx.check("the model really sent the three calls in one step", sentTogether >= 1, `${sentTogether} step(s) with all three`);
+    checkFixedOnce(ctx, world, goodAddress);
+    // The step's tool results reach the model in its next request, which can come after the report.
+    const pushed = world.run(goodAddress)?.fixShas[0] ?? "none";
+    const answered = await world.waitFor("push_fix's result to reach the model", () => toolResults(world).some((t) => t.includes(pushed)), 30_000).catch(() => false);
+    ctx.check("push_fix's result reached the model", answered === true);
+    ctx.check("no tool answered 'No proposed fix'", !toolResults(world).some((t) => t.includes("No proposed fix")), toolResults(world).filter((t) => t.includes("Error")).join(" | ").slice(0, 300));
+
+    await world.waitFor("the weakened run's report", () => world.run(badAddress)?.reported);
+    ctx.check("the weakened fix was not pushed", world.gh.remoteTip(world.gh.secondBranch) === world.gh.secondFailingSha && world.run(badAddress)?.fixShas.length === 0);
+    const refused = await world.waitFor("push_fix's refusal to reach the model", () => toolResults(world).some((t) => t.includes("needs a person's approval")), 30_000).catch(() => false);
+    ctx.check("push_fix refused it for want of approval", refused === true);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
 /** Moves the run's last push back in time in the agent's state file, between two poll ticks. */
 function agePush(world: World, address: string, ms: number): void {
   const path = join(world.stateDir, "state.json");
@@ -545,4 +607,5 @@ export const scenarios: Scenario[] = [
   approvalHoldDeny,
   ciResultMissing,
   tagPushReportOnly,
+  parallelProposePush,
 ];
