@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { checkFixPaths } from "../agent/lib/guards.ts";
 import { pickHistory, type PastRun } from "../agent/lib/history.ts";
 import { failedStepNames, runnerKind, selectFailedJobs, summarizeJobConclusions, tailLog } from "../agent/lib/logs.ts";
-import { ciSection, defang, reportBody } from "../agent/lib/report.ts";
+import { ciSection, defang, reportBody, reportLabels } from "../agent/lib/report.ts";
 import type { RunRecord } from "../agent/lib/state.ts";
 
 process.env.RADOUB_STATE_DIR = mkdtempSync(join(tmpdir(), "radoub-"));
@@ -118,6 +118,13 @@ test("report body links the fix and defangs mentions", () => {
   assert.match(updated, /## CI on the fix\n- `ddddddd`: green\n\n/);
   assert.doesNotMatch(updated, /Pending\./);
   assert.match(ciSection(updated, "- second"), /green\n- second/);
+});
+
+test("reportLabels labels live runs with no pushed fix as no-fix", () => {
+  assert.deepEqual(reportLabels({ dryRun: false, fixShas: [] }, "verified-locally"), ["ci-failure", "no-fix"]);
+  assert.deepEqual(reportLabels({ dryRun: false, fixShas: [] }, "no-fix", true), ["ci-failure", "no-fix", "flake"]);
+  assert.deepEqual(reportLabels({ dryRun: false, fixShas: ["a".repeat(40)] }, "verified-locally", true), ["ci-failure", "verified-locally"]);
+  assert.deepEqual(reportLabels({ dryRun: true, fixShas: [] }, "unverified"), ["ci-failure", "unverified"]);
 });
 
 test("intake dedupes and routes follow-ups", async () => {

@@ -1,0 +1,273 @@
+// Preflight check for a radoub installation. Validates settings, key file permissions, GitHub App
+// auth and repository access, model endpoint reachability (zero token spend), and sandbox setup.
+//
+//   npm run doctor
+//   npm run doctor -- --env /etc/radoub/radoub.env
+//
+// Never prints any secret value.
+import { execFileSync } from "node:child_process";
+import { createPrivateKey, createSign } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { appId, appPrivateKey, appSlug, botIdentity, github, owner, reportRepo, USER_AGENT } from "../agent/lib/config.ts";
+import { parseModelConfig, requestHeaders, userAgent } from "../agent/lib/model.ts";
+import { sandboxLimits } from "../agent/lib/sandbox-limits.ts";
+import { parseVercelSandboxConfig, resolveSandboxKind } from "../agent/lib/sandbox-vercel.ts";
+
+type Env = Record<string, string | undefined>;
+type Level = "PASS" | "WARN" | "FAIL";
+
+export function parseEnvFile(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    let value = line.slice(eq + 1).trim();
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+      value = value.slice(1, -1);
+    }
+    out[key] = value;
+  }
+  return out;
+}
+
+function makeJwt(id: string, pem: string): string {
+  const b64u = (v: unknown) => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${b64u({ alg: "RS256", typ: "JWT" })}.${b64u({ iat: now - 30, exp: now + 300, iss: id })}`;
+  const sig = createSign("RSA-SHA256").update(unsigned).sign(pem).toString("base64url");
+  return `${unsigned}.${sig}`;
+}
+
+async function runDoctor(env: Env): Promise<number> {
+  let passed = 0;
+  let warned = 0;
+  let failed = 0;
+
+  const report = (level: Level, name: string, detail: string) => {
+    if (level === "PASS") passed += 1;
+    else if (level === "WARN") warned += 1;
+    else failed += 1;
+    console.log(`[${level}] ${name}: ${detail}`);
+  };
+
+  const checkKeyMode = (label: string, envName: string, path: string | undefined, required = false) => {
+    if (!path?.trim()) {
+      if (required) report("FAIL", label, `${envName} is not set. See deploy/settings.example.`);
+      return;
+    }
+    const p = resolve(path.trim());
+    if (!existsSync(p)) {
+      report("FAIL", label, `file does not exist (${p})`);
+      return;
+    }
+    const mode = statSync(p).mode & 0o777;
+    if ((mode & 0o077) !== 0) {
+      report("WARN", label, `${p} has mode ${mode.toString(8).padStart(4, "0")} (recommended: 0600)`);
+    } else {
+      report("PASS", label, `${p} (mode ${mode.toString(8).padStart(4, "0")})`);
+    }
+  };
+
+  // 1. Core scope & identity
+  let ghOwner: string | undefined;
+  let ghReportRepo: string | undefined;
+  let ghAppId: string | undefined;
+  let ghAppSlug: string | undefined;
+  let ghApiUrl = "https://api.github.com";
+  try {
+    ghOwner = owner(env);
+    ghReportRepo = reportRepo(env);
+    ghAppId = appId(env);
+    ghAppSlug = appSlug(env);
+    ghApiUrl = github(env).apiUrl;
+    const bot = botIdentity(env);
+    report("PASS", "scope", `owner=${ghOwner}, reportRepo=${ghReportRepo}, bot=${bot.name}`);
+  } catch (error) {
+    report("FAIL", "scope", (error as Error).message);
+  }
+
+  // 2. Key file permissions
+  checkKeyMode("key:github", "RADOUB_GITHUB_APP_PRIVATE_KEY_PATH", env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH, true);
+  checkKeyMode("key:model", "RADOUB_MODEL_API_KEY_PATH", env.RADOUB_MODEL_API_KEY_PATH);
+  checkKeyMode("key:vercel", "RADOUB_VERCEL_TOKEN_PATH", env.RADOUB_VERCEL_TOKEN_PATH);
+
+  // 3. GitHub App auth, permissions & installed repos
+  if (ghAppId && ghAppSlug && ghReportRepo && env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH?.trim() && existsSync(env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH.trim())) {
+    try {
+      const pem = appPrivateKey(env);
+      createPrivateKey(pem);
+      const jwt = makeJwt(ghAppId, pem);
+      const headers = { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", "user-agent": USER_AGENT };
+      const appRes = await fetch(`${ghApiUrl}/app`, { headers, signal: AbortSignal.timeout(15_000) });
+      if (!appRes.ok) {
+        report("FAIL", "github-app", `GET /app returned HTTP ${appRes.status}`);
+      } else {
+        const app = (await appRes.json()) as { slug?: string; permissions?: Record<string, string> };
+        if (app.slug !== ghAppSlug) {
+          report("FAIL", "github-app", `RADOUB_GITHUB_APP_SLUG=${ghAppSlug} does not match GitHub slug "${app.slug}"`);
+        } else {
+          const perms = app.permissions ?? {};
+          const missing = [
+            perms.actions ? null : "actions:read",
+            perms.contents === "write" ? null : "contents:write",
+            perms.issues === "write" ? null : "issues:write",
+          ].filter(Boolean);
+          if (missing.length) {
+            report("FAIL", "github-app", `App "${app.slug}" is missing permissions: ${missing.join(", ")}`);
+          } else if (perms.pull_requests) {
+            report("WARN", "github-app", `App "${app.slug}" has pull_requests:${perms.pull_requests} (radoub needs no PR permission)`);
+          } else {
+            report("PASS", "github-app", `authenticated as "${app.slug}" (id ${ghAppId}) with minimal permissions`);
+          }
+        }
+
+        const instRes = await fetch(`${ghApiUrl}/app/installations`, { headers, signal: AbortSignal.timeout(15_000) });
+        const insts = instRes.ok ? ((await instRes.json()) as { id: number; account?: { login?: string } }[]) : [];
+        const repos: string[] = [];
+        for (const inst of insts) {
+          const tokRes = await fetch(`${ghApiUrl}/app/installations/${inst.id}/access_tokens`, { method: "POST", headers, signal: AbortSignal.timeout(15_000) });
+          if (!tokRes.ok) continue;
+          const { token } = (await tokRes.json()) as { token: string };
+          for (let page = 1; page <= 10; page++) {
+            const rRes = await fetch(`${ghApiUrl}/installation/repositories?per_page=100&page=${page}`, {
+              headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": USER_AGENT },
+              signal: AbortSignal.timeout(15_000),
+            });
+            if (!rRes.ok) break;
+            const rData = (await rRes.json()) as { repositories?: { full_name: string }[] };
+            const batch = rData.repositories ?? [];
+            for (const repo of batch) repos.push(repo.full_name);
+            if (batch.length < 100) break;
+          }
+        }
+        if (!repos.includes(ghReportRepo)) {
+          report("FAIL", "github-repos", `report repo "${ghReportRepo}" is NOT in the App installation (${repos.length} repo(s) installed: ${repos.join(", ") || "none"})`);
+        } else {
+          const ownerPrefix = `${ghOwner}/`;
+          const watched = repos.filter((r) => r !== ghReportRepo && r.startsWith(ownerPrefix));
+          if (watched.length === 0) {
+            report("WARN", "github-repos", `installed only on report repo "${ghReportRepo}"; add at least one watched repo under ${ghOwner}`);
+          } else {
+            report("PASS", "github-repos", `report repo + ${watched.length} watched repo(s): ${watched.join(", ")}`);
+          }
+        }
+      }
+    } catch (error) {
+      report("FAIL", "github-app", (error as Error).message);
+    }
+  }
+
+  // 4. Model config & endpoint reachability (GET /models — zero token spend)
+  try {
+    const model = parseModelConfig(env, (p) => readFileSync(p, "utf8"));
+    if (!model.endpoint) {
+      report("PASS", "model", `AI Gateway model "${model.model}" (no custom endpoint)`);
+    } else {
+      const headers: Record<string, string> = {
+        ...requestHeaders(model.endpoint, "doctor-check"),
+        "user-agent": userAgent(model.endpoint, null),
+      };
+      if (model.endpoint.apiKey) headers.authorization = `Bearer ${model.endpoint.apiKey}`;
+      const res = await fetch(`${model.endpoint.baseUrl}/models`, { headers, signal: AbortSignal.timeout(15_000) });
+      if (res.status === 401 || res.status === 403) {
+        report("FAIL", "model", `${model.endpoint.baseUrl}/models refused credentials (HTTP ${res.status})`);
+      } else if (!res.ok) {
+        report("WARN", "model", `${model.endpoint.baseUrl}/models returned HTTP ${res.status} (provider may not expose /models; verify manually)`);
+      } else {
+        const body = (await res.json().catch(() => null)) as { data?: { id?: string }[] } | null;
+        const ids = (body?.data ?? []).map((m) => m.id).filter(Boolean);
+        if (ids.length > 0 && !ids.includes(model.model)) {
+          report("WARN", "model", `endpoint reachable, but "${model.model}" was not listed among ${ids.length} model(s)`);
+        } else {
+          report("PASS", "model", `${model.endpoint.provider}/${model.model} reachable at ${model.endpoint.baseUrl}`);
+        }
+      }
+    }
+  } catch (error) {
+    report("FAIL", "model", (error as Error).message);
+  }
+
+  // 5. Sandbox backend
+  try {
+    const kind = resolveSandboxKind(env);
+    if (kind === "local-stub") {
+      report("WARN", "sandbox", "local-stub (NO isolation; tests and fault kit only)");
+    } else if (kind === "docker") {
+      const limits = sandboxLimits(env);
+      const version = execFileSync("docker", ["version", "--format", "{{.Server.Version}}"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+      if (limits.network) {
+        execFileSync("docker", ["network", "inspect", limits.network], { stdio: "ignore" });
+        report("PASS", "sandbox", `docker ${version}, network=${limits.network}, cpus=${limits.cpus}, mem=${limits.memoryMb}MB, pids=${limits.pids}`);
+      } else {
+        report("WARN", "sandbox", `docker ${version} on default bridge (RADOUB_SANDBOX_OPEN_NETWORK=1); use deploy/provision.sh in production`);
+      }
+    } else {
+      const cfg = parseVercelSandboxConfig(env, (p) => readFileSync(p, "utf8"));
+      const token = cfg.environment.token ?? env.VERCEL_TOKEN?.trim() ?? env.VERCEL_OIDC_TOKEN?.trim();
+      const teamId = cfg.environment.teamId ?? env.VERCEL_TEAM_ID?.trim() ?? env.VERCEL_ORG_ID?.trim();
+      const projectId = cfg.environment.projectId ?? env.VERCEL_PROJECT_ID?.trim();
+      if (!token) {
+        report("FAIL", "sandbox", "vercel selected, but no RADOUB_VERCEL_TOKEN_PATH, VERCEL_TOKEN, or VERCEL_OIDC_TOKEN is set");
+      } else if (!teamId || !projectId) {
+        report("WARN", "sandbox", "vercel token present, but team/project id not in env (relying on OIDC claims or .vercel/project.json)");
+      } else {
+        const res = await fetch(`https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}?teamId=${encodeURIComponent(teamId)}`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!res.ok) {
+          report("FAIL", "sandbox", `Vercel project check returned HTTP ${res.status} for ${projectId}`);
+        } else {
+          const proj = (await res.json()) as { name?: string };
+          report("PASS", "sandbox", `vercel project "${proj.name ?? projectId}" (${cfg.open.resources?.vcpus ?? 2} vCPU, ${Math.round((cfg.open.timeout ?? 900_000) / 60_000)}m timeout)`);
+        }
+      }
+    }
+  } catch (error) {
+    report("FAIL", "sandbox", (error as Error).message);
+  }
+
+  // 6. Build output
+  const built = existsSync(resolve(".output", "server"));
+  if (built) report("PASS", "build", ".output/server exists (remember RADOUB_SANDBOX must match build time and run time)");
+  else report("WARN", "build", ".output/server not found; run `npm run build` (Docker) or `npm run build:vercel` (Vercel)");
+
+  console.log(`\ndoctor: ${passed} passed, ${warned} warning(s), ${failed} failed.`);
+  return failed === 0 ? 0 : 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const args = process.argv.slice(2);
+  let envFile: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--env") {
+      envFile = args[++i];
+      if (!envFile) {
+        console.error("Missing path after --env. Usage: npm run doctor [-- --env <path>]");
+        process.exit(2);
+      }
+    } else {
+      console.error(`Unknown argument: ${args[i]}. Usage: npm run doctor [-- --env <path>]`);
+      process.exit(2);
+    }
+  }
+  const env: Env = { ...process.env };
+  if (envFile) {
+    const abs = resolve(envFile);
+    Object.assign(env, parseEnvFile(readFileSync(abs, "utf8")));
+  }
+  runDoctor(env).then(
+    (code) => process.exit(code),
+    (error) => {
+      console.error((error as Error).message);
+      process.exit(2);
+    },
+  );
+}
