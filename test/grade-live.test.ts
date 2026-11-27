@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { anthropicGrader, findAnswerKey, gradeLive, parseVerdict, type Grader, type GreenRun, type LiveGrades, type Sources } from "../scripts/grade-live.ts";
+import { anthropicGrader, findAnswerKey, gradeLive, MAX_NOTE_CHARS, parseVerdict, type Grader, type GreenRun, type LiveGrades, type Sources } from "../scripts/grade-live.ts";
 import { liveGradesSection } from "../scripts/tables.ts";
 
-const failed = { runId: 10, attempt: 1, headSha: "aaa", createdAt: "2026-01-10T00:00:00Z" };
-const green = (runId: number, headSha: string, createdAt: string): GreenRun => ({ runId, attempt: 1, headSha, createdAt });
+const failed = { runId: 10, attempt: 1, headSha: "aaa", startedAt: "2026-01-10T00:00:00Z" };
+const green = (runId: number, headSha: string, startedAt: string): GreenRun => ({ runId, attempt: 1, headSha, startedAt });
 
 test("a later attempt that passed is a rerun-green answer key", () => {
   const key = findAnswerKey(failed, 2, [green(11, "bbb", "2026-01-10T01:00:00Z")], []);
@@ -33,6 +33,59 @@ test("the verdict must be a known grade", () => {
   assert.deepEqual(parseVerdict('Sure.\n{"grade": "same-fix", "note": "Same  lock\\nfix."}'), { grade: "same-fix", note: "Same lock fix." });
   assert.throws(() => parseVerdict('{"grade": "mostly-right"}'), /unknown grade/);
   assert.throws(() => parseVerdict("no json"), /JSON/);
+  // Braces in the prose around the object, and inside its strings, do not get in the way.
+  assert.deepEqual(parseVerdict('The fix touches fn() { x }.\n{"grade": "wrong", "note": "uses {braces}"} done }'), { grade: "wrong", note: "uses {braces}" });
+  assert.equal(parseVerdict(JSON.stringify({ grade: "wrong", note: "x".repeat(500) })).note.length, MAX_NOTE_CHARS);
+});
+
+test("a grader model with no price is refused before any work: the cap could not hold", async () => {
+  await assert.rejects(
+    gradeLive({ ledgerText: ledger, existing: { about: "x", grades: [] }, sources: sources(), grader: stand, graderModel: "claude-unpriced-9", maxUsd: 1 }),
+    /No price for the grader model/,
+  );
+});
+
+test("runs radoub's side cannot be read for are not graded, and cost nothing", async () => {
+  let calls = 0;
+  const counting: Grader = async (s, p) => (calls++, stand(s, p));
+  const noState = { ...sources(), radoub: () => undefined };
+  const a = await gradeLive({ ledgerText: ledger, existing: { about: "x", grades: [] }, sources: noState, grader: counting, graderModel: "claude-sonnet-5-5", maxUsd: 1 });
+  assert.equal(a.failed.length, 3);
+  assert.match(a.failed[0]!.error, /Not in radoub's state/);
+
+  const noShas = { ...sources(), radoub: () => ({ fixShas: [] }) };
+  const b = await gradeLive({ ledgerText: ledger, existing: { about: "x", grades: [] }, sources: noShas, grader: counting, graderModel: "claude-sonnet-5-5", maxUsd: 1 });
+  assert.match(b.failed.find((f) => f.run === "acme/x#10.1")!.error, /ledger counts a pushed fix/);
+
+  const noReport = { ...sources(), report: async () => undefined };
+  const c = await gradeLive({ ledgerText: ledger, existing: { about: "x", grades: [] }, sources: noReport, grader: counting, graderModel: "claude-sonnet-5-5", maxUsd: 1 });
+  assert.equal(c.added.length, 0);
+  assert.match(c.failed[0]!.error, /No report issue/);
+
+  const noPublic = { ...sources(), isPublic: () => Promise.reject(new Error("gh down")) };
+  const d = await gradeLive({ ledgerText: ledger, existing: { about: "x", grades: [] }, sources: noPublic, grader: counting, graderModel: "claude-sonnet-5-5", maxUsd: 1 });
+  assert.equal(d.failed.length, 2);
+  assert.equal(calls, 1, "only acme/x#20.1 of the no-shas pass reached the grader");
+});
+
+test("a fix commit GitHub cannot diff falls back to the patch radoub kept", async () => {
+  const prompts: string[] = [];
+  const src = { ...sources(), commitDiff: () => Promise.reject(new Error("HTTP 422")), radoub: () => ({ fixShas: ["fix10"], proposed: "kept patch" }) };
+  const out = await gradeLive({
+    ledgerText: ledger.split("\n")[0]!,
+    existing: { about: "x", grades: [] },
+    sources: src,
+    grader: async (s, p) => (prompts.push(p), stand(s, p)),
+    graderModel: "claude-sonnet-5-5",
+    maxUsd: 1,
+  });
+  assert.equal(out.added[0]!.patch, "pushed");
+  assert.match(prompts[0]!, /kept patch/);
+});
+
+test("a later green on an earlier attempt's timeline does not answer a later failed attempt", () => {
+  const rerunFailed = { runId: 10, attempt: 2, headSha: "aaa", startedAt: "2026-01-10T11:00:00Z" };
+  assert.equal(findAnswerKey(rerunFailed, undefined, [green(12, "bbb", "2026-01-10T10:00:00Z")], []), undefined);
 });
 
 const ledger = [
@@ -45,13 +98,13 @@ const ledger = [
 
 function sources(): Sources {
   return {
-    run: async (repo, runId) => ({ headSha: `fail${runId}`, branch: "b", workflowId: 1, workflow: "CI (push)", createdAt: "2026-01-10T00:00:00Z" }),
+    run: async (repo, runId) => ({ headSha: `fail${runId}`, branch: "b", workflowId: 1, workflow: "CI (push)", startedAt: "2026-01-10T00:00:00Z" }),
     laterGreenAttempt: async () => undefined,
     greenRuns: async (repo) => (repo === "acme/private" ? [] : [green(99, "fix10", "2026-01-10T01:00:00Z")]),
     compare: async (_r, base, head) => ({ diff: `diff ${base}..${head}`, commits: [{ sha: head, message: "owner fix" }] }),
     commitDiff: async (_r, sha) => `radoub diff ${sha}`,
     report: async (address) => `report for ${address}`,
-    radoub: (address) => (address === "acme/x#10.1" ? { fixShas: ["fix10"] } : address === "acme/x#20.1" ? { fixShas: [], proposed: "proposed diff" } : undefined),
+    radoub: (address) => (address === "acme/x#10.1" ? { fixShas: ["fix10"] } : address === "acme/x#20.1" ? { fixShas: [], proposed: "proposed diff" } : { fixShas: [] }),
     isPublic: async (repo) => repo === "acme/x",
   };
 }
@@ -110,15 +163,17 @@ test("the Anthropic grader sends the key, counts cache tokens as input, and keep
       { status: 200 },
     );
   }) as typeof fetch;
-  const grade = anthropicGrader({ RADOUB_MODEL_API_KEY: "sk-test-secret" }, "claude-sonnet-5-5", http);
+  const grade = anthropicGrader({ RADOUB_MODEL_PROVIDER: "anthropic", RADOUB_MODEL_API_KEY: "sk-test-secret" }, "claude-sonnet-5-5", http);
   const reply = await grade("sys", "prompt");
   assert.equal(seen!.url, "https://api.anthropic.com/v1/messages");
   assert.equal(seen!.headers.get("x-api-key"), "sk-test-secret");
   assert.equal(seen!.body.model, "claude-sonnet-5-5");
   assert.deepEqual(reply.tokens, { input: 125, output: 7, cacheRead: 100, cacheWrite: 20 });
 
-  const failing = anthropicGrader({ RADOUB_MODEL_API_KEY: "sk-test-secret" }, "claude-sonnet-5-5", (async () => new Response(JSON.stringify({ error: { message: "overloaded" } }), { status: 529 })) as unknown as typeof fetch);
+  const failing = anthropicGrader({ RADOUB_MODEL_PROVIDER: "anthropic", RADOUB_MODEL_API_KEY: "sk-test-secret" }, "claude-sonnet-5-5", (async () => new Response(JSON.stringify({ error: { message: "overloaded" } }), { status: 529 })) as unknown as typeof fetch);
   await assert.rejects(failing("s", "p"), (e: Error) => /529 overloaded/.test(e.message) && !e.message.includes("sk-test"));
+  // A gateway service key is never sent to Anthropic: the grader then needs its own key.
+  assert.throws(() => anthropicGrader({ RADOUB_MODEL_PROVIDER: "gateway", RADOUB_MODEL_API_KEY: "gw-key" }, "claude-sonnet-5-5", http), /RADOUB_GRADER_API_KEY_PATH/);
 });
 
 test("the README grades table names public runs, hides private ones and counts what waits", () => {
