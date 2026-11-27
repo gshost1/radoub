@@ -7,6 +7,7 @@ import {
   flakeFor,
   flakeProbes,
   isDocsOnly,
+  mergeRuns,
   MAX_COMPARES,
   MAX_JOB_FETCHES,
   nextRunOnBranch,
@@ -135,4 +136,23 @@ test("flakeFor keeps the jobs that failed now, zeros for one never seen failing"
   );
   assert.deepEqual(flakeFor({ unavailable: "boom" }, ["x"]), { unavailable: "boom" });
   assert.equal(flakeFor(undefined, ["x"]), undefined);
+});
+
+test("mergeRuns drops fork runs, runs whose latest attempt started after the failure, and the failure itself", () => {
+  const failure = { id: 9, createdAt: "2026-11-20T09:00:00Z" };
+  const runs = [
+    r(9, "x", "failure", 9),
+    { ...r(8, "h", "success", 8, "main", 2), startedAt: "2026-11-21T00:00:00Z" }, // rerun green a day later
+    { ...r(7, "g", "success", 7), fork: true },
+    r(6, "f", "failure", 6),
+  ];
+  assert.deepEqual(mergeRuns(failure, [runs, [r(6, "f", "failure", 6)]]).map((x) => x.id), [6]);
+});
+
+test("a compare with no files is no evidence: the entry stays unknown", () => {
+  const runs = [r(2, "b", "success", 2), r(1, "a", "failure", 1)];
+  const probes = flakeProbes(runs);
+  const ev = flakeEvidence(runs, probes, new Map([["1.1", [{ name: "t", conclusion: "failure" }]]]), new Map([["a...b", []]]));
+  assert.equal(ev.jobs[0]!.history[0]!.then, "unknown");
+  assert.equal(ev.jobs[0]!.passedWithoutCodeChange, 0);
 });

@@ -13,6 +13,10 @@ export interface PastRun {
   createdAt: string;
   /** The run's latest attempt (1 when it was never rerun). */
   attempt?: number;
+  /** When the latest attempt started: a rerun can start after the run was created. */
+  startedAt?: string;
+  /** A pull_request run from a fork: its branch name says nothing about this repository's branches. */
+  fork?: boolean;
 }
 
 /** What happened after one earlier failure of a job. */
@@ -59,6 +63,8 @@ export interface History {
   recentRuns: PastRun[];
   sameCommitEarlierRuns: PastRun[];
   flake?: FlakeEvidence | { unavailable: string };
+  /** The jobs get_failure last saw failing; write_report asks for failingTests when there are several. */
+  failedJobs?: string[];
 }
 
 interface ApiRun {
@@ -68,9 +74,11 @@ interface ApiRun {
   conclusion: string | null;
   created_at: string;
   run_attempt?: number;
+  run_started_at?: string;
+  head_repository?: { full_name?: string } | null;
 }
 
-function toPast(r: ApiRun): PastRun {
+function toPast(r: ApiRun, repo?: string): PastRun {
   return {
     id: r.id,
     sha: r.head_sha,
@@ -78,6 +86,8 @@ function toPast(r: ApiRun): PastRun {
     conclusion: r.conclusion,
     createdAt: r.created_at,
     attempt: r.run_attempt ?? 1,
+    ...(r.run_started_at ? { startedAt: r.run_started_at } : {}),
+    ...(repo && r.head_repository?.full_name && r.head_repository.full_name !== repo ? { fork: true } : {}),
   };
 }
 
@@ -117,9 +127,15 @@ export interface FlakeProbe {
   rerunPassed: boolean;
 }
 
-function mergeRuns(failure: { id: number; createdAt: string }, lists: PastRun[][]): PastRun[] {
+/**
+ * Pure: the runs flake evidence may use, deduplicated, newest first. A run whose latest attempt
+ * started at or after the failure is left out (its conclusion is later than the failure), and so
+ * is a run from a fork.
+ */
+export function mergeRuns(failure: { id: number; createdAt: string }, lists: PastRun[][]): PastRun[] {
   const byId = new Map<number, PastRun>();
-  for (const list of lists) for (const r of list) if (r.id !== failure.id && r.createdAt < failure.createdAt && !byId.has(r.id)) byId.set(r.id, r);
+  const usable = (r: PastRun) => r.id !== failure.id && !r.fork && r.createdAt < failure.createdAt && (r.startedAt ?? r.createdAt) < failure.createdAt;
+  for (const list of lists) for (const r of list) if (usable(r) && !byId.has(r.id)) byId.set(r.id, r);
   return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id);
 }
 
@@ -192,7 +208,8 @@ export function flakeEvidence(
           if (next.sha === p.run.sha) entry.then = "passed-on-rerun";
           else {
             const files = changes.get(`${p.run.sha}...${next.sha}`);
-            if (files) {
+            // No files (a branch reset to an older commit, a compare that lists none) proves nothing.
+            if (files?.length) {
               entry.changedFiles = files.slice(0, MAX_FILES_SHOWN);
               entry.changedFilesTotal = files.length;
               entry.then = files.every(isDocsOnly) ? "passed-next-commit-no-code" : "passed-next-commit";
@@ -237,8 +254,8 @@ export function flakeFor(evidence: History["flake"], failedJobs: string[]): (Fla
 /** Fetches and caches the history for a recorded run. */
 export async function ensureHistory(address: string): Promise<History> {
   const run = getRun(address);
-  // A history cached before flake evidence existed is fetched again.
-  if (run.history?.flake) return run.history;
+  // A history cached before flake evidence existed, or whose flake fetch failed, is fetched again.
+  if (run.history?.flake && !("unavailable" in run.history.flake)) return run.history;
   const repo = run.repo;
   const [current, repository] = await Promise.all([
     gh<ApiRun & { workflow_id: number }>(repo, "GET", `/repos/${repo}/actions/runs/${run.runId}`),
@@ -246,7 +263,7 @@ export async function ensureHistory(address: string): Promise<History> {
   ]);
   const base = `/repos/${repo}/actions/workflows/${current.workflow_id}/runs?status=completed&per_page=30&created=%3C${encodeURIComponent(current.created_at)}`;
   const list = async (query: string) =>
-    (await gh<{ workflow_runs: ApiRun[] }>(repo, "GET", query ? `${base}&${query}` : base)).workflow_runs.map(toPast);
+    (await gh<{ workflow_runs: ApiRun[] }>(repo, "GET", query ? `${base}&${query}` : base)).workflow_runs.map((r) => toPast(r, repo));
   const [branchRuns, defaultBranchRuns, sameCommitRuns, anyBranchRuns] = await Promise.all([
     list(`branch=${encodeURIComponent(run.branch)}`),
     run.branch === repository.default_branch ? Promise.resolve([]) : list(`branch=${encodeURIComponent(repository.default_branch)}`),
@@ -258,6 +275,7 @@ export async function ensureHistory(address: string): Promise<History> {
   history.flake = await fetchFlakeEvidence(repo, mergeRuns(failure, [anyBranchRuns, branchRuns, defaultBranchRuns, sameCommitRuns])).catch(
     (error: Error) => ({ unavailable: error.message }),
   );
+  if (run.history?.failedJobs) history.failedJobs = run.history.failedJobs;
   await updateState((s) => {
     const r = s.runs[address];
     if (r) r.history = history;
@@ -265,11 +283,19 @@ export async function ensureHistory(address: string): Promise<History> {
   return history;
 }
 
+/** Remembers which jobs get_failure saw failing, so write_report can ask for every one of them. */
+export async function recordFailedJobs(address: string, names: string[]): Promise<void> {
+  await updateState((s) => {
+    const r = s.runs[address];
+    if (r?.history) r.history.failedJobs = names;
+  });
+}
+
 /** At most MAX_JOB_FETCHES job lists and MAX_COMPARES compares. */
 async function fetchFlakeEvidence(repo: string, runs: PastRun[]): Promise<FlakeEvidence> {
   const probes = flakeProbes(runs);
   const jobs = new Map<string, JobConclusion[]>();
-  await Promise.all(
+  const fetched = await Promise.allSettled(
     probes.map(async (p) => {
       const { jobs: list } = await gh<{ jobs: JobConclusion[] }>(
         repo,
@@ -279,12 +305,16 @@ async function fetchFlakeEvidence(repo: string, runs: PastRun[]): Promise<FlakeE
       jobs.set(`${p.run.id}.${p.attempt}`, list.map((j) => ({ name: j.name, conclusion: j.conclusion })));
     }),
   );
+  // One failed job list leaves that probe out; all failing is "unavailable" (and fetched again later).
+  const rejected = fetched.find((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (probes.length && jobs.size === 0 && rejected) throw rejected.reason;
   const changes = new Map<string, string[]>();
   await Promise.all(
     comparesNeeded(probes, runs).map(async ({ base, head }) => {
       try {
-        const { files } = await gh<{ files?: { filename: string }[] }>(repo, "GET", `/repos/${repo}/compare/${base}...${head}`);
-        changes.set(`${base}...${head}`, (files ?? []).map((f) => f.filename));
+        const { status, files } = await gh<{ status?: string; files?: { filename: string }[] }>(repo, "GET", `/repos/${repo}/compare/${base}...${head}`);
+        // Only a next commit that builds on the failed one says what changed between them.
+        if (status === "ahead") changes.set(`${base}...${head}`, (files ?? []).map((f) => f.filename));
       } catch {
         // A compare that fails (force-pushed branch, a commit gone) leaves that entry "unknown".
       }

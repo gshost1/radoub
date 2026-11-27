@@ -139,6 +139,7 @@ test("a fix that leaves failures is labelled partial and the report lists every 
   assert.deepEqual(reportLabels({ dryRun: true, fixShas: [], dryPatch: "/p" }, "unverified", false, failing), ["ci-failure", "unverified", "partial"]);
   const body = reportBody(run, { diagnosis: "two failures, one fixed", verification: "unverified-macos", failingTests: failing });
   assert.match(body, /## Failing tests\n\*\*Partial fix:\*\* 1 of 2 failures are not addressed/);
+  assert.match(reportBody({ ...run, dryRun: true }, { diagnosis: "two failures, one fixed", verification: "unverified-macos", failingTests: failing }), /would stay red/);
   assert.match(body, /- addressed: `RelayTests.testOff` — socket closed/);
   assert.match(body, /- \*\*not addressed\*\*: `TSan: data race in 'Fake'`/);
   assert.doesNotMatch(reportBody(run, { diagnosis: "one failure only", verification: "unverified" }), /Failing tests/);

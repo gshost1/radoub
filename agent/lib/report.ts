@@ -56,8 +56,8 @@ function failingSection(run: RunRecord, failing: FailingTest[] | undefined): str
   const open = failing.filter((t) => !t.addressed).length;
   return [
     "## Failing tests",
-    ...(partial ? [`**Partial fix:** ${open} of ${failing.length} failures are not addressed by this fix and will stay red.`, ""] : []),
-    ...failing.map((t) => `- ${t.addressed ? "addressed" : "**not addressed**"}: \`${t.name.replace(/[`\n]/g, "'")}\`${t.note ? ` — ${defang(t.note.replace(/\s+/g, " ").trim())}` : ""}`),
+    ...(partial ? [`**Partial fix:** ${open} of ${failing.length} failures are not addressed by this fix and ${run.dryRun ? "would" : "will"} stay red.`, ""] : []),
+    ...failing.map((t) => `- ${t.addressed ? "addressed" : "**not addressed**"}: \`${t.name.replace(/`/g, "'").replace(/\s+/g, " ").trim()}\`${t.note ? ` — ${defang(t.note.replace(/\s+/g, " ").trim())}` : ""}`),
     "",
   ];
 }

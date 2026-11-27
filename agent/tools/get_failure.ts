@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { github } from "../lib/config.ts";
 import { gh, jobLog } from "../lib/github.ts";
-import { ensureHistory, flakeFor } from "../lib/history.ts";
+import { ensureHistory, flakeFor, recordFailedJobs } from "../lib/history.ts";
 import { errorLines, failedStepNames, runnerKind, selectFailedJobs, summarizeJobConclusions, tailLog } from "../lib/logs.ts";
 import { getRunFor } from "../lib/state.ts";
 
@@ -65,8 +65,9 @@ export default defineTool({
     }
     const fetched = await ensureHistory(address).catch((error: Error) => ({ unavailable: error.message }));
     // Flake evidence only for the jobs that failed now, so the output stays short.
-    const { flake, ...history } = "unavailable" in fetched ? { flake: undefined, ...fetched } : fetched;
+    const { flake, failedJobs: _seen, ...history } = "unavailable" in fetched ? { flake: undefined, failedJobs: undefined, ...fetched } : fetched;
     const flakeEvidence = flakeFor(flake, failed.map((j) => j.name));
+    if (!("unavailable" in fetched)) await recordFailedJobs(address, failed.map((j) => j.name));
     return {
       repo: run.repo,
       branch: run.branch,
