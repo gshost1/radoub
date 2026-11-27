@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { evalCostUsd, faultKitSection, ledgerSection, liveEvalSection, replaceSection, type EvalRecord } from "../scripts/tables.ts";
+import { evalCostUsd, faultKitSection, followUpEvalSection, ledgerSection, liveEvalSection, replaceSection, type EvalRecord } from "../scripts/tables.ts";
 
 const line = (over: Record<string, unknown>) => JSON.stringify({ at: "2026-01-10T00:00:00.000Z", repo: "acme/x", runId: 1, attempt: 1, outcome: "no-fix", turns: 2, resumes: 0, tokens: { input: 1000, output: 100 }, fixes: 0, ...over });
 
@@ -107,4 +107,27 @@ test("model-written eval notes cannot break the README, and an unknown grade is 
   assert.match(text, /&lt;!-- generated:live-eval:end --&gt;/);
   assert.match(text, /radoub's live fix, CI green/);
   assert.throws(() => liveEvalSection({ ...base, cases: [one({ grade: "mostly-right" })] } as EvalRecord), /Unknown grade "mostly-right"/);
+});
+
+test("a follow-up evaluation shows each case before and after, flake calls and partial patches, and refuses an unknown grade", () => {
+  const prices = { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, source: "p" };
+  const base = { date: "2026-11-27", model: "m", eve: "1.4.0", radoub: "abc", sandbox: "s", grader: "g", prices };
+  const one = (over: Record<string, unknown>) => ({ repo: "acme/x", public: true, runId: 1, workflow: "CI", truth: "fixed-by-commit", grade: "right-no-fix", verification: "no-fix", tokens: { input: 1, output: 1 }, note: "n", ...over });
+  const record = {
+    ...base,
+    followUp: { of: "eval-2026-11-27.json", why: "Timing flakes.", firstPass: "First pass <b>x</b>." },
+    cases: [
+      one({ before: "right-cause", flake: true, patched: false }),
+      one({ runId: 2, before: "right-cause", grade: "same-fix", patched: true, partial: true, public: false, repo: "acme/secret" }),
+    ],
+  } as EvalRecord;
+  const text = followUpEvalSection(record);
+  assert.match(text, /^2 cases of `records\/eval-2026-11-27.json`/);
+  assert.match(text, /\| Grades \| 2 `right-cause` \| 1 `same-fix`, 1 `right-no-fix` \|/);
+  assert.match(text, /\| Flake called, nothing pushed \| – \| 1 of 2 \|/);
+  assert.match(text, /\| Patch written \| – \| 1 of 2 \(1 labelled partial\) \|/);
+  assert.match(text, /\| `right-cause` \| `same-fix` \| no \| partial \|/);
+  assert.doesNotMatch(text, /acme\/secret|<b>/);
+  assert.throws(() => followUpEvalSection({ ...record, followUp: undefined }), /Not a follow-up/);
+  assert.throws(() => followUpEvalSection({ ...record, cases: [one({ before: "meh" })] } as EvalRecord), /Unknown grade "meh"/);
 });

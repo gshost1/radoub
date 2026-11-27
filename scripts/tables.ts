@@ -242,7 +242,15 @@ export interface EvalRecord {
     verification: string;
     tokens: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
     note: string;
+    /** Follow-up records only: the grade the same case got in the record followed up on. */
+    before?: EvalGrade;
+    /** Follow-up records only: the report called a flake, a patch was written, the fix was labelled partial. */
+    flake?: boolean;
+    patched?: boolean;
+    partial?: boolean;
   }[];
+  /** A re-run of some cases of an earlier record after a change, shown beside it rather than in its place. */
+  followUp?: { of: string; why: string; firstPass?: string };
 }
 
 export const EVAL_GRADES = ["same-fix", "right-cause", "right-no-fix", "wrong"] as const;
@@ -293,6 +301,45 @@ export function liveEvalSection(e: EvalRecord): string {
     "",
     "| Run | Workflow | What made it green | Grade | Verification | Input tokens | Cost | Note |",
     "|---|---|---|---|---|---:|---:|---|",
+    ...rows,
+  ].join("\n");
+}
+
+/** A follow-up on some cases of an earlier evaluation: each case's grade before and after the change. */
+export function followUpEvalSection(e: EvalRecord): string {
+  if (!e.followUp) throw new Error("Not a follow-up evaluation record.");
+  for (const c of e.cases) {
+    for (const g of [c.grade, c.before]) {
+      if (g !== undefined && !(EVAL_GRADES as readonly string[]).includes(g)) throw new Error(`Unknown grade "${g}" in the evaluation record.`);
+    }
+  }
+  const n = e.cases.length;
+  const costs = e.cases.map((c) => evalCostUsd(c.tokens, e.prices));
+  const total = costs.reduce((a, b) => a + b, 0);
+  const tally = (grades: (EvalGrade | undefined)[]) =>
+    EVAL_GRADES.map((g) => [g, grades.filter((x) => x === g).length] as const)
+      .filter(([, k]) => k > 0)
+      .map(([g, k]) => `${k} \`${g}\``)
+      .join(", ") || "–";
+  const rows = e.cases.map((c, i) => {
+    const where = c.public ? `[${cell(c.repo)} #${c.runId}](https://github.com/${c.repo}/actions/runs/${c.runId})` : "a private repository";
+    const before = c.before ? `\`${c.before}\`` : "–";
+    const patch = c.patched ? (c.partial ? "partial" : "yes") : "no";
+    return `| ${where} | ${before} | \`${c.grade}\` | ${c.flake ? "yes" : "no"} | ${patch} | $${costs[i]!.toFixed(2)} | ${cell(c.note)} |`;
+  });
+  return [
+    `${n} cases of \`records/${cell(e.followUp.of)}\`, run again as dry runs on ${e.date} with \`${e.model}\`${e.reasoning ? ` (effort ${e.reasoning})` : ""}, radoub \`${e.radoub}\`. ${cell(e.followUp.why)} ${cell(e.grader)}`,
+    "",
+    "| Measure | Before | After |",
+    "|---|---|---|",
+    `| Grades | ${tally(e.cases.map((c) => c.before))} | ${tally(e.cases.map((c) => c.grade))} |`,
+    `| Flake called, nothing pushed | – | ${e.cases.filter((c) => c.flake).length} of ${n} |`,
+    `| Patch written | – | ${e.cases.filter((c) => c.patched).length} of ${n} (${e.cases.filter((c) => c.partial).length} labelled partial) |`,
+    `| Model cost | – | $${total.toFixed(2)} ($${(total / Math.max(1, n)).toFixed(2)} per case) |`,
+    "",
+    ...(e.followUp.firstPass ? [cell(e.followUp.firstPass), ""] : []),
+    "| Run | Before | After | Flake called | Patch | Cost | Note |",
+    "|---|---|---|---|---|---:|---|",
     ...rows,
   ].join("\n");
 }

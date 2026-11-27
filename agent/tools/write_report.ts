@@ -20,18 +20,39 @@ export default defineTool({
     flake: z
       .boolean()
       .optional()
-      .describe("Only with no-fix: true when the failure is a flake and you have the evidence (a pass on the same commit, or the same failure on unrelated commits)"),
+      .describe(
+        "Only with no-fix: true when the failure is a flake and you have the evidence (get_failure's flakeEvidence, a pass on the same commit, or the same failure on unrelated commits)",
+      ),
+    failingTests: z
+      .array(
+        z.object({
+          name: z.string().min(1).max(300).describe("The failing test, or the job when the log names no test"),
+          addressed: z.boolean().describe("true when your fix addresses this failure"),
+          note: z.string().max(500).optional().describe("One line: the cause, or why it is left (flake, needs macOS, unclear)"),
+        }),
+      )
+      .max(50)
+      .optional()
+      .describe(
+        "Every failing test of the run, in every failed job, and whether the fix addresses it. Required when more than one test or job failed. A fix that leaves any of them is labelled partial.",
+      ),
   }),
-  async execute({ run: address, summary, diagnosis, verification, verificationNotes, flake }, ctx) {
+  async execute({ run: address, summary, diagnosis, verification, verificationNotes, flake, failingTests }, ctx) {
     // A push_fix sent in the same step goes first: the report must describe what was pushed.
     getRunFor(address, ctx.session.id);
     await afterPendingPush(address, () => getRun(address));
     return inRunOrder(address, async () => {
       const run = getRunFor(address, ctx.session.id);
       if (run.approval) throw new Error("A fix of this run is waiting for a person's decision. Write the report after push_fix returns.");
+      const failedJobs = run.history?.failedJobs ?? [];
+      if (failedJobs.length > 1 && !failingTests?.length) {
+        throw new Error(
+          `${failedJobs.length} jobs failed (${failedJobs.join(", ")}). Pass failingTests: every failing test in them, each with addressed true or false.`,
+        );
+      }
       const title = reportTitle(run, summary);
-      const body = reportBody(run, { diagnosis, verification, verificationNotes });
-      const labels = reportLabels(run, verification, flake);
+      const body = reportBody(run, { diagnosis, verification, verificationNotes, failingTests });
+      const labels = reportLabels(run, verification, flake, failingTests);
       const { where, updated } = await upsertRunReport(address, { title, body, labels });
       await updateState((s) => {
         const r = s.runs[address]!;

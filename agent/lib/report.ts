@@ -21,15 +21,50 @@ export function reportTitle(run: RunRecord, summary: string): string {
   return defang(`${repo}@${run.branch}: ${summary}`).slice(0, 200);
 }
 
+/** One failing test (or job, when the log names no test) and whether the fix addresses it. */
+export interface FailingTest {
+  name: string;
+  addressed: boolean;
+  note?: string;
+}
+
+/** A fix is partial when the run failed in more than one place and some failure is left as it was. */
+export function isPartial(run: Pick<RunRecord, "fixShas" | "dryPatch">, failing: FailingTest[] | undefined): boolean {
+  const fixed = run.fixShas.length > 0 || run.dryPatch !== undefined;
+  return fixed && (failing ?? []).some((t) => !t.addressed);
+}
+
 /** Issue labels for a run report. A live run that pushed nothing is always labeled `no-fix`. */
-export function reportLabels(run: Pick<RunRecord, "dryRun" | "fixShas">, verification: Verification, flake?: boolean): string[] {
+export function reportLabels(
+  run: Pick<RunRecord, "dryRun" | "fixShas"> & Partial<Pick<RunRecord, "dryPatch">>,
+  verification: Verification,
+  flake?: boolean,
+  failing?: FailingTest[],
+): string[] {
   const effective: Verification = !run.dryRun && run.fixShas.length === 0 ? "no-fix" : verification;
-  return ["ci-failure", effective, ...(flake && run.fixShas.length === 0 ? ["flake"] : [])];
+  return [
+    "ci-failure",
+    effective,
+    ...(flake && run.fixShas.length === 0 ? ["flake"] : []),
+    ...(isPartial(run, failing) ? ["partial"] : []),
+  ];
+}
+
+function failingSection(run: RunRecord, failing: FailingTest[] | undefined): string[] {
+  if (!failing?.length) return [];
+  const partial = isPartial(run, failing);
+  const open = failing.filter((t) => !t.addressed).length;
+  return [
+    "## Failing tests",
+    ...(partial ? [`**Partial fix:** ${open} of ${failing.length} failures are not addressed by this fix and ${run.dryRun ? "would" : "will"} stay red.`, ""] : []),
+    ...failing.map((t) => `- ${t.addressed ? "addressed" : "**not addressed**"}: \`${t.name.replace(/`/g, "'").replace(/\s+/g, " ").trim()}\`${t.note ? ` — ${defang(t.note.replace(/\s+/g, " ").trim())}` : ""}`),
+    "",
+  ];
 }
 
 export function reportBody(
   run: RunRecord,
-  input: { diagnosis: string; verification: Verification; verificationNotes?: string; workflow?: string },
+  input: { diagnosis: string; verification: Verification; verificationNotes?: string; workflow?: string; failingTests?: FailingTest[] },
 ): string {
   const web = github().webUrl;
   const fixes = run.fixShas.map((sha) => `- ${web}/${run.repo}/commit/${sha}`);
@@ -40,6 +75,7 @@ export function reportBody(
     "## Diagnosis",
     defang(input.diagnosis.trim()),
     "",
+    ...failingSection(run, input.failingTests),
     "## Fix",
     fixes.length
       ? fixes.join("\n")

@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { evalSection, faultKitSection, incidentSection, ledgerSection, liveEvalSection, replaceSection, type EvalRecord, type FaultKitResults, type History } from "./tables.ts";
+import { evalSection, faultKitSection, followUpEvalSection, incidentSection, ledgerSection, liveEvalSection, replaceSection, type EvalRecord, type FaultKitResults, type History } from "./tables.ts";
 
 const root = join(import.meta.dirname, "..");
 const readmePath = join(root, "README.md");
@@ -22,13 +22,16 @@ const evals = readdirSync(join(root, "records"))
   .filter((f) => /^eval-.*\.json$/.test(f))
   .map((f) => ({ f, record: JSON.parse(readFileSync(join(root, "records", f), "utf8")) as EvalRecord }))
   .sort((a, b) => a.record.date.localeCompare(b.record.date) || a.f.localeCompare(b.f));
-const liveEval = evals.at(-1)?.record;
+// A follow-up (a re-run of some cases after a change) gets its own section, not the live record's.
+const liveEval = evals.filter((e) => !e.record.followUp).at(-1)?.record;
+const followUps = evals.filter((e) => e.record.followUp).map((e) => followUpEvalSection(e.record));
 
 const before = readFileSync(readmePath, "utf8");
 const sections: [string, string][] = [
   ["ledger", ledgerSection(ledger)],
   ["faultkit", faultKitSection(results)],
   ["live-eval", liveEval ? liveEvalSection(liveEval) : "Not run yet. `records/eval-<date>.json` holds each evaluation once it exists."],
+  ["live-eval-followup", followUps.length ? followUps.join("\n\n") : "None yet."],
   ["eval", evalSection(history)],
   ["incident", incidentSection(history)],
 ];

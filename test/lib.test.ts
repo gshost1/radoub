@@ -127,6 +127,24 @@ test("reportLabels labels live runs with no pushed fix as no-fix", () => {
   assert.deepEqual(reportLabels({ dryRun: true, fixShas: [] }, "unverified"), ["ci-failure", "unverified"]);
 });
 
+test("a fix that leaves failures is labelled partial and the report lists every failing test", () => {
+  const failing = [
+    { name: "RelayTests.testOff", addressed: true, note: "socket closed before connect" },
+    { name: "TSan: data race in `Fake`", addressed: false, note: "needs macOS" },
+  ];
+  assert.deepEqual(reportLabels(run, "unverified-macos", false, failing), ["ci-failure", "unverified-macos", "partial"]);
+  assert.deepEqual(reportLabels(run, "unverified-macos", false, [failing[0]!]), ["ci-failure", "unverified-macos"]);
+  // Nothing pushed is not a partial fix.
+  assert.deepEqual(reportLabels({ dryRun: false, fixShas: [] }, "no-fix", true, failing), ["ci-failure", "no-fix", "flake"]);
+  assert.deepEqual(reportLabels({ dryRun: true, fixShas: [], dryPatch: "/p" }, "unverified", false, failing), ["ci-failure", "unverified", "partial"]);
+  const body = reportBody(run, { diagnosis: "two failures, one fixed", verification: "unverified-macos", failingTests: failing });
+  assert.match(body, /## Failing tests\n\*\*Partial fix:\*\* 1 of 2 failures are not addressed/);
+  assert.match(reportBody({ ...run, dryRun: true }, { diagnosis: "two failures, one fixed", verification: "unverified-macos", failingTests: failing }), /would stay red/);
+  assert.match(body, /- addressed: `RelayTests.testOff` — socket closed/);
+  assert.match(body, /- \*\*not addressed\*\*: `TSan: data race in 'Fake'`/);
+  assert.doesNotMatch(reportBody(run, { diagnosis: "one failure only", verification: "unverified" }), /Failing tests/);
+});
+
 test("intake dedupes and routes follow-ups", async () => {
   const ev = {
     action: "completed",
