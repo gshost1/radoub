@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { stateDir } from "./config.ts";
 import { MAX_FIX_ATTEMPTS } from "./filter.ts";
+import { costUsdFor } from "./prices.ts";
 import { updateState, type RunRecord, type Tokens } from "./state.ts";
 
 export const OUTCOMES = ["fix-green", "fix-red", "unverified-macos", "no-fix", "flake", "agent-error"] as const;
@@ -31,6 +32,8 @@ export interface LedgerLine {
   fixes: number;
   /** The model that handled the run, as configured when the line was written. */
   model?: string;
+  /** What the run's tokens cost at list prices, from `model`; absent when radoub has no price for the model. */
+  costUsd?: number;
 }
 
 /** Adds one model call's usage, as eve reports it, to a run's running total. */
@@ -78,7 +81,23 @@ export function ledgerPath(): string {
 export function appendLedger(line: LedgerLine): void {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
   const model = line.model ?? process.env.RADOUB_MODEL?.trim();
-  appendFileSync(ledgerPath(), `${JSON.stringify(model ? { ...line, model } : line)}\n`, { mode: 0o600 });
+  const costUsd = lineCostUsd({ ...line, ...(model ? { model } : {}) });
+  const out = { ...line, ...(model ? { model } : {}), ...(costUsd !== undefined ? { costUsd } : {}) };
+  appendFileSync(ledgerPath(), `${JSON.stringify(out)}\n`, { mode: 0o600 });
+}
+
+const validCost = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
+/**
+ * Pure: a line's cost in dollars: the recorded one, else computed from its tokens and model, else
+ * the price the provider reported (the AI Gateway does, for models radoub has no price for).
+ * Undefined when none of those exist.
+ */
+export function lineCostUsd(line: LedgerLine): number | undefined {
+  if (validCost(line.costUsd)) return line.costUsd;
+  const computed = costUsdFor(line.tokens, line.model);
+  if (computed !== undefined) return computed;
+  return validCost(line.tokens?.costUsd) && line.tokens.costUsd > 0 ? line.tokens.costUsd : undefined;
 }
 
 /** Pure: the last line per run, in first-seen order. Bad lines are skipped and counted. */
