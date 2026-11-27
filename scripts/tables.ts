@@ -85,7 +85,11 @@ export function ledgerSection(ledgerText: string): string {
   const cost = lines.reduce((sum, l) => sum + (l.tokens?.costUsd ?? 0), 0);
   if (cost > 0) out.push(`| Model cost reported by the provider | $${cost.toFixed(2)} |`);
   const models = [...new Set(lines.map((l) => l.model).filter((m): m is string => Boolean(m)))];
-  if (models.length) out.push("", `Models named in the ledger: ${models.map((m) => `\`${cell(m)}\``).join(", ")}.`);
+  const unnamed = lines.filter((l) => !l.model).length;
+  if (models.length) {
+    const older = unnamed ? ` ${unnamed} older line${unnamed === 1 ? " does" : "s do"} not name one.` : "";
+    out.push("", `Models named in the ledger: ${models.map((m) => `\`${cell(m)}\``).join(", ")}.${older}`);
+  }
   if (skipped > 0) out.push("", `${skipped} ledger line${skipped === 1 ? " was" : "s were"} unreadable and left out.`);
   return out.join("\n");
 }

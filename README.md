@@ -104,14 +104,14 @@ Run it: `npm ci && npm run build:stub && npm run faultkit`. Results go to `fault
 ## Live record
 
 <!-- generated:ledger:start -->
-2 runs in 2 repositories, 2026-11-26 to 2026-11-26.
+3 runs in 3 repositories, 2026-11-26 to 2026-11-27.
 
 | Outcome | Runs | Meaning |
 |---|---:|---|
 | `fix-green` | 1 | Fix pushed, CI green on it |
 | `fix-red` | 0 | Fix pushed, CI still red after the allowed attempts |
 | `unverified-macos` | 0 | Fix for a macOS job, written from the log, not rerun |
-| `no-fix` | 1 | Diagnosed and reported, nothing pushed |
+| `no-fix` | 2 | Diagnosed and reported, nothing pushed |
 | `flake` | 0 | Reported as a flake, with evidence, nothing pushed |
 | `agent-error` | 0 | The agent could not finish; the host wrote the report |
 
@@ -119,10 +119,19 @@ Run it: `npm ci && npm run build:stub && npm run faultkit`. Results go to `fault
 |---|---:|
 | Median time from seeing the red run to the first pushed fix | 3 min |
 | Median time from seeing the red run to green CI | 13 min |
-| Median turns per run | 2 |
+| Median turns per run | 1 |
 | Runs that needed a restart after a model failure | 0 |
-| Tokens, all runs | 2,898,668 |
+| Tokens, all runs | 3,234,832 |
+| Input tokens served from the prompt cache (1 run that counted it) | 88 % |
+
+Models named in the ledger: `claude-sonnet-5-5`. 2 older lines do not name one.
 <!-- generated:ledger:end -->
+
+The three runs so far, as their reports say:
+
+- agent-desktop, a CI run on a pull request (2026-11-26, then on `mercury-3`): fixed, pushed, and the next CI run on the fix was green, 13 minutes after radoub saw the red run.
+- tabref, a clippy failure (2026-11-26, `mercury-3`): diagnosed, but the branch moved before the push, so the push was refused and the report says so.
+- radoub itself (2026-11-27, `claude-sonnet-5-5`): a fault-kit check of its own went red on a pull request. radoub traced the chain of cause correctly and proposed a fix. It could not rerun the scenario, so the push waited for a person, who denied it because they fixed the check another way. Nothing was pushed, and the report records the denial.
 
 Each run appends a line to `runs.jsonl` when it reaches an outcome. The last line for a run is its outcome. `npm run readme` regenerates the tables in this file; CI fails if they are out of date.
 

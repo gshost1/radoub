@@ -1,2 +1,3 @@
 {"at":"2026-11-26T23:12:05.318Z","repo":"gshost1/agent-desktop","runId":45902779731,"attempt":1,"outcome":"fix-green","secondsDetectToPush":163,"secondsToGreen":765,"turns":2,"resumes":0,"tokens":{"input":1886777,"output":24278},"fixes":1}
 {"at":"2026-11-26T23:40:40.030Z","repo":"gshost1/tabref","runId":45911448153,"attempt":1,"outcome":"no-fix","turns":1,"resumes":0,"tokens":{"input":976275,"output":11338},"fixes":0}
+{"at":"2026-11-27T09:58:59.977Z","repo":"gshost1/radoub","runId":45976885252,"attempt":1,"outcome":"no-fix","turns":1,"resumes":0,"tokens":{"input":333701,"output":2463,"cacheRead":294901,"cacheWrite":38776},"fixes":0,"model":"claude-sonnet-5-5"}
