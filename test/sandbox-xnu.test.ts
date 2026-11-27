@@ -221,3 +221,46 @@ test("a stale guest is torn down by the idle sweep", async () => {
   assert.ok(calls().includes(`stop ${id}`));
   assert.deepEqual(manager.snapshot().guests, []);
 });
+
+test("a command that itself exits 254 or 255 does not cost the guest", async () => {
+  const { manager, calls } = managerWith();
+  const id = guestId("s5");
+  await manager.acquire(id);
+  const c = xnuConnection(manager, id);
+  assert.equal((await run(c, "exit 254")).exitCode, 254);
+  assert.equal((await run(c, "exit 255")).exitCode, 255);
+  assert.equal((await run(c, "echo still")).stdout, "still\n", "no restart notice");
+  assert.equal(calls().filter((l) => l.startsWith("start ")).length, 1);
+});
+
+test("a long command goes to the guest as a file, and a running command keeps its guest", async () => {
+  const { manager, advance, calls } = managerWith({ guestIdleMs: 5 * 60_000 });
+  const id = guestId("s6");
+  await manager.acquire(id);
+  const c = xnuConnection(manager, id);
+  const long = `echo ${"'q'".repeat(3000)} | wc -c`;
+  assert.equal((await run(c, long)).stdout.trim(), "3001");
+  assert.ok(calls().some((l) => l.startsWith("put ")));
+  const p = await c.spawn({ command: "sleep 1; echo done", env: {}, workingDirectory: "/Users/xnu/workspace" });
+  advance(10 * 60_000);
+  await manager.sweep();
+  assert.deepEqual(manager.snapshot().guests, [id], "not torn down under a running command");
+  assert.equal(await text(p.stdout), "done\n");
+  await p.wait();
+});
+
+test("a guest replaced after the session idled starts with the notice", async () => {
+  const { manager } = managerWith();
+  const id = guestId("s7");
+  await manager.acquire(id);
+  const c = xnuConnection(manager, id, { replaced: true });
+  assert.match((await run(c, "true")).stderr, /Call checkout_commit again/);
+  assert.equal((await run(c, "echo ok")).stdout, "ok\n");
+});
+
+test("a VM that GCP accepted a start for but stays stopped fails fast", async () => {
+  const vm = memoryVm();
+  vm.start = async () => void (vm.starts += 1);
+  const { manager } = managerWith({}, vm);
+  await assert.rejects(manager.acquire(guestId("s8")), /still stopped after 90 s/);
+});

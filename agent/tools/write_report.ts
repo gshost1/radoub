@@ -1,6 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 
+import { effectiveVerification } from "../lib/guards.ts";
 import { settleOutcome } from "../lib/ledger.ts";
 import { reportBody, reportLabels, reportTitle, VERIFICATION, type Verification } from "../lib/report.ts";
 import { upsertRunReport } from "../lib/reports.ts";
@@ -37,7 +38,7 @@ export default defineTool({
         "Every failing test of the run, in every failed job, and whether the fix addresses it. Required when more than one test or job failed. A fix that leaves any of them is labelled partial.",
       ),
   }),
-  async execute({ run: address, summary, diagnosis, verification, verificationNotes, flake, failingTests }, ctx) {
+  async execute({ run: address, summary, diagnosis, verification: claimed, verificationNotes, flake, failingTests }, ctx) {
     // A push_fix sent in the same step goes first: the report must describe what was pushed.
     getRunFor(address, ctx.session.id);
     await afterPendingPush(address, () => getRun(address));
@@ -50,6 +51,8 @@ export default defineTool({
           `${failedJobs.length} jobs failed (${failedJobs.join(", ")}). Pass failingTests: every failing test in them, each with addressed true or false.`,
         );
       }
+      // The report says where a rerun happened: a macOS guest's is verified-macos-hosted.
+      const verification = effectiveVerification(claimed, run.sandbox) as Verification;
       const title = reportTitle(run, summary);
       const body = reportBody(run, { diagnosis, verification, verificationNotes, failingTests });
       const labels = reportLabels(run, verification, flake, failingTests);

@@ -28,7 +28,11 @@ export const GUEST_WORKSPACE = "/Users/xnu/workspace";
 export const GUEST_GONE = 254;
 /** Exit code of `start` when every guest slot on the VM is taken. */
 export const BUSY = 75;
-const MAX_ARG = 100_000;
+/**
+ * Above this many characters a command goes to the guest as a file: the helper quotes it twice,
+ * so a command full of quotes grows about twentyfold, and one argument may not pass 128 KiB.
+ */
+const MAX_INLINE_COMMAND = 4_000;
 const EXEC_TIMEOUT_S = 3600;
 const MAX_RESTARTS = 2;
 
@@ -233,7 +237,7 @@ export class XnuManager {
   /** Set once this process has started or used the VM: only then does it stop it when idle. */
   private ours = false;
   private stopping: Promise<void> | undefined;
-  private readonly guests = new Map<string, { lastUse: number; onLost: Set<() => void> }>();
+  private readonly guests = new Map<string, { lastUse: number; running: number; onLost: Set<() => void> }>();
   private starting = 0;
   private idleSince: number;
   private readonly log: (line: string) => void;
@@ -268,7 +272,7 @@ export class XnuManager {
     if (this.stopping) await this.stopping.catch(() => {});
     const { vm, helper } = this.options;
     const deadline = this.now() + 10 * 60_000;
-    let asked = false;
+    let asked = 0;
     let last = "";
     for (;;) {
       if (this.now() > deadline) throw new Error(`the macOS VM did not come up within 10 minutes${last ? ` (helper: ${last})` : ""}`);
@@ -284,8 +288,11 @@ export class XnuManager {
       } else if ((status === "TERMINATED" || status === "STOPPED") && !asked) {
         this.log("starting the VM");
         await vm.start();
-        asked = true;
+        asked = this.now();
         this.ours = true;
+      } else if ((status === "TERMINATED" || status === "STOPPED") && asked && this.now() - asked > 90_000) {
+        // GCP took the start but the VM fell back (no capacity in the zone, a quota): say so now.
+        throw new Error("the macOS VM was asked to start but is still stopped after 90 s");
       } else if (status === "SUSPENDED" || status === "SUSPENDING" || status === "REPAIRING") {
         throw new Error(`the macOS VM is ${status}; radoub may only start and stop it`);
       }
@@ -307,16 +314,17 @@ export class XnuManager {
         const r = await runHelper(this.options.helper, ip, "start", [id], undefined, 15 * 60_000);
         if (r.code === 0) {
           const known = this.guests.get(id);
-          this.guests.set(id, { lastUse: this.now(), onLost: known?.onLost ?? new Set() });
+          this.guests.set(id, { lastUse: this.now(), running: known?.running ?? 0, onLost: known?.onLost ?? new Set() });
           this.log(`guest up for ${id.slice(0, 8)}: ${r.stdout.toString().trim().slice(0, 200)}`);
           return;
         }
-        // Someone else's guest (another radoub, or one this process forgot after a restart).
-        if (r.code === BUSY && attempt === 1 && this.now() < deadline) {
+        // Someone else's guest (another radoub, or one this process forgot after a restart): it
+        // ends when its session does or by the VM's idle teardown. Wait for it like for a slot.
+        if (r.code === BUSY && this.now() < deadline) {
           await this.sleep(this.pollMs);
           continue;
         }
-        if (r.code === 255 && attempt === 1) {
+        if (r.code === 255 && attempt <= 2) {
           // ssh itself failed: the VM may have been stopped behind our back. Look again.
           this.ip = undefined;
           continue;
@@ -332,6 +340,39 @@ export class XnuManager {
   touch(id: string): void {
     const guest = this.guests.get(id);
     if (guest) guest.lastUse = this.now();
+  }
+
+  /** A command started (+1) or ended (-1): a guest with a running command is never idle. */
+  running(id: string, delta: 1 | -1): void {
+    const guest = this.guests.get(id);
+    if (guest) {
+      guest.running = Math.max(0, guest.running + delta);
+      guest.lastUse = this.now();
+    }
+  }
+
+  /**
+   * After an ambiguous failure (ssh exited 255, or a command exited 254): is the guest still
+   * there? When it is not, it is forgotten, and the VM's address too if the VM is no longer up.
+   */
+  async stillThere(id: string): Promise<boolean> {
+    try {
+      const { status, ip } = await this.options.vm.get();
+      if (status !== "RUNNING" || !ip) {
+        this.ip = undefined;
+        this.lost(id);
+        return false;
+      }
+      this.ip = ip;
+      const r = await runHelper(this.options.helper, ip, "status", [id], undefined, 60_000);
+      const answer = r.code === 0 ? (JSON.parse(r.stdout.toString() || "{}") as { mine?: boolean; alive?: boolean }) : {};
+      if (answer.mine && answer.alive) return true;
+      this.lost(id);
+      return false;
+    } catch {
+      // Cannot tell: leave it; the next command asks again.
+      return true;
+    }
   }
 
   /** Called when a session's guest is lost, by stop, idle teardown or death. */
@@ -352,7 +393,7 @@ export class XnuManager {
     if (!answer.mine || !answer.alive) return undefined;
     this.ip = ip;
     this.ours = true;
-    if (!this.guests.has(id)) this.guests.set(id, { lastUse: this.now(), onLost: new Set() });
+    if (!this.guests.has(id)) this.guests.set(id, { lastUse: this.now(), running: 0, onLost: new Set() });
     return ip;
   }
 
@@ -414,7 +455,7 @@ export class XnuManager {
   async sweep(): Promise<void> {
     const now = this.now();
     for (const [id, guest] of [...this.guests]) {
-      if (now - guest.lastUse >= this.config.guestIdleMs) await this.release(id).catch((error: Error) => this.log(`idle release: ${error.message}`));
+      if (guest.running === 0 && now - guest.lastUse >= this.config.guestIdleMs) await this.release(id).catch((error: Error) => this.log(`idle release: ${error.message}`));
     }
     if (this.ours && this.guests.size === 0 && this.starting === 0 && !this.vmUp && now - this.idleSince >= this.config.idleMs) {
       await this.stopVm(`no guest for ${Math.round((now - this.idleSince) / 60_000)} min`).catch((error: Error) => this.log(`stop: ${error.message}`));
@@ -475,10 +516,10 @@ function failed(message: string): Awaited<ReturnType<SandboxConnection["spawn"]>
  * next use (at most twice a session), and the first command after that is answered with a notice
  * instead of running in a workspace that lost its checkout.
  */
-export function xnuConnection(manager: XnuManager, id: string): SandboxConnection<{ radoubXnu: true }> {
+export function xnuConnection(manager: XnuManager, id: string, options: { replaced?: boolean } = {}): SandboxConnection<{ radoubXnu: true }> {
   let alive = true;
   let restarts = 0;
-  let notice: string | undefined;
+  let notice: string | undefined = options.replaced ? RESTARTED : undefined;
   const lost = () => {
     alive = false;
   };
@@ -503,7 +544,7 @@ export function xnuConnection(manager: XnuManager, id: string): SandboxConnectio
     const ip = await ensure();
     manager.touch(id);
     const r = await runHelper(manager.helper(), ip, verb, [id, ...args], input);
-    if (r.code === GUEST_GONE) {
+    if (r.code === GUEST_GONE || (r.code === 255 && !(await manager.stillThere(id)))) {
       manager.lost(id);
       throw new Error("radoub: the macOS guest stopped. Run the command again to get a fresh guest (its workspace starts empty).");
     }
@@ -530,21 +571,32 @@ export function xnuConnection(manager: XnuManager, id: string): SandboxConnectio
       let cmd = command;
       const fullEnv = { CI: "true", ...SANDBOX_AGENT_ENV, ...env };
       let data = b64url(JSON.stringify({ id: execId, cwd: workingDirectory, cmd, env: fullEnv, timeout: EXEC_TIMEOUT_S }));
-      if (data.length > MAX_ARG) {
+      if (command.length > MAX_INLINE_COMMAND) {
         // Too long for one SSH command line: ship the script as a file and run that.
         const path = `/Users/xnu/.radoub-exec/${execId}.sh`;
         const put = await runHelper(manager.helper(), ip, "put", [id, b64url(path)], new TextEncoder().encode(command));
         if (put.code !== 0) return failed(`radoub: could not hand the command to the guest (${put.code})`);
-        cmd = `bash ${path}; _rc=$?; rm -f ${path}; exit $_rc`;
+        // $HOME is /Users/xnu in the guest; the stand-in helper maps it the same way.
+        cmd = `bash "$HOME/.radoub-exec/${execId}.sh"; _rc=$?; rm -f "$HOME/.radoub-exec/${execId}.sh"; exit $_rc`;
         data = b64url(JSON.stringify({ id: execId, cwd: workingDirectory, cmd, env: fullEnv, timeout: EXEC_TIMEOUT_S }));
       }
       const child = manager.helper().spawn(ip, "exec", [id, data], Boolean(stdin));
+      manager.running(id, 1);
       const exit = new Promise<{ exitCode: number }>((resolve, reject) => {
-        child.once("error", reject);
+        child.once("error", (error) => {
+          manager.running(id, -1);
+          reject(error);
+        });
         child.once("close", (code) => {
-          manager.touch(id);
-          if (code === GUEST_GONE) manager.lost(id);
-          resolve({ exitCode: code ?? 137 });
+          manager.running(id, -1);
+          const exitCode = code ?? 137;
+          // 254 is the helper's "no guest", 255 may be ssh failing to reach the VM; both are also
+          // exit codes a command can return, so ask before declaring the guest gone.
+          if (exitCode === GUEST_GONE || exitCode === 255) {
+            void manager.stillThere(id).then(() => resolve({ exitCode }));
+            return;
+          }
+          resolve({ exitCode });
         });
       });
       exit.catch(() => {});

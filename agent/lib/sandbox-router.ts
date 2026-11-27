@@ -113,17 +113,21 @@ export const RoutedSandbox = defineSandboxProvider<RouterOptions, object | undef
         const id = guestId(ctx.session.id);
         try {
           await manager().acquire(id);
+          // A session's earlier guest (released while the session was idle) took its files along.
+          const replaced = run.sandbox === "xnu";
           await markRun(run.address, (r) => {
             r.sandbox = "xnu";
             delete r.sandboxFallback;
           });
-          return { connection: xnuConnection(manager(), id), state: { kind: "xnu", id } };
+          return { connection: xnuConnection(manager(), id, { replaced }), state: { kind: "xnu", id } };
         } catch (error) {
           // The run goes on in the Linux sandbox; its macOS fix stays unverified, as before.
           const reason = (error as Error).message.slice(0, 300);
           console.error("xnu: no macOS guest, using the Linux sandbox:", reason);
           await manager().release(id).catch(() => undefined);
           await markRun(run.address, (r) => {
+            // Whatever an earlier guest of this run did, from now on it runs on Linux.
+            delete r.sandbox;
             r.sandboxFallback = reason;
           });
           return startBase(ctx, open, artifact);

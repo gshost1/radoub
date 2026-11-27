@@ -331,7 +331,11 @@ def v_exec(rd, a, sid, data):
     threading.Thread(target=heartbeat, daemon=True).start()
     argv = ["ssh", "-i", a.ssh_key, *rd.SSH_OPTS, "-o", "ConnectTimeout=10", f"{a.guest_user}@{state['ip']}",
             "/bin/bash -c " + shlex.quote(remote)]
-    p = subprocess.Popen(argv, env=rd.child_env(), start_new_session=True)
+    try:
+        p = subprocess.Popen(argv, env=rd.child_env(), start_new_session=True)
+    except OSError as e:
+        stop.set()
+        fail(2, f"command too long for one exec ({e.strerror}); send it as a file")
     try:
         rc = p.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
