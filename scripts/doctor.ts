@@ -101,7 +101,13 @@ export async function checkModel(env: Env, http: typeof fetch = fetch): Promise<
           ? { level: "WARN", detail: `AI Gateway model "${model.model}" with VERCEL_OIDC_TOKEN only (short-lived; not checked here)` }
           : { level: "FAIL", detail: "AI Gateway selected, but neither RADOUB_MODEL_API_KEY_PATH, AI_GATEWAY_API_KEY nor VERCEL_OIDC_TOKEN is set" };
       }
-      const headers = { ...gateway.headers, authorization: `Bearer ${key}`, "ai-gateway-auth-method": "api-key", "user-agent": userAgent(gateway, null) };
+      const headers = {
+        ...gateway.headers,
+        authorization: `Bearer ${key}`,
+        "ai-gateway-auth-method": "api-key",
+        "ai-gateway-protocol-version": "0.0.1",
+        "user-agent": userAgent(gateway, null),
+      };
       const credits = await http(new URL("/v1/credits", gateway.baseUrl).toString(), { headers, signal: AbortSignal.timeout(TIMEOUT) });
       if (credits.status === 401 || credits.status === 403) return { level: "FAIL", detail: `AI Gateway refused the key (HTTP ${credits.status})${await refusal(credits)}` };
       if (!credits.ok) return { level: "FAIL", detail: `AI Gateway credits check returned HTTP ${credits.status}${await refusal(credits)}` };

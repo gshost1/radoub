@@ -91,6 +91,21 @@ function keyedBaseUrl(env: Env, raw: string): string {
   return baseUrl;
 }
 
+/**
+ * The base URL for a provider with a home of its own. Another host is refused unless the operator
+ * says it is a proxy they trust: a RADOUB_MODEL_BASE_URL left over from an earlier provider would
+ * otherwise send this provider's key to that host.
+ */
+function ownBaseUrl(env: Env, raw: string | undefined, home: string, kind: ModelKind): string {
+  if (!raw) return home;
+  const url = keyedBaseUrl(env, raw);
+  const local = env.RADOUB_TEST_MODE === "1" && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(url);
+  if (local || new URL(url).host === new URL(home).host || env.RADOUB_MODEL_BASE_URL_PROXY === "1") return url;
+  throw new Error(
+    `RADOUB_MODEL_BASE_URL (${new URL(url).host}) is not ${new URL(home).host}, the home of ${kind}. Remove it, or set RADOUB_MODEL_BASE_URL_PROXY=1 if it is a proxy you trust with the key.`,
+  );
+}
+
 function extraHeaders(env: Env): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(jsonObject(env, "RADOUB_MODEL_HEADERS"))) {
@@ -146,7 +161,7 @@ export function parseModelConfig(env: Env, readKey: (path: string) => string): M
       ...common,
       kind,
       anthropic: {
-        baseUrl: keyedBaseUrl(env, rawBaseUrl || ANTHROPIC_BASE_URL),
+        baseUrl: ownBaseUrl(env, rawBaseUrl, ANTHROPIC_BASE_URL, kind),
         apiKey,
         headers: extraHeaders(env),
         cacheTtl: (ttlRaw as PromptCacheTtl | undefined) ?? "5m",
@@ -158,7 +173,7 @@ export function parseModelConfig(env: Env, readKey: (path: string) => string): M
     return {
       ...common,
       kind,
-      gateway: { baseUrl: keyedBaseUrl(env, rawBaseUrl || GATEWAY_BASE_URL), apiKey, headers: extraHeaders(env) },
+      gateway: { baseUrl: ownBaseUrl(env, rawBaseUrl, GATEWAY_BASE_URL, kind), apiKey, headers: extraHeaders(env) },
     };
   }
 

@@ -81,6 +81,8 @@ RADOUB_MODEL_PROVIDER=inception
 RADOUB_MODEL_API_KEY_PATH=/home/<user>/.config/radoub/model.key
 ```
 
+Gateway mode needs a key (or `VERCEL_OIDC_TOKEN`) also under `eve dev`; radoub builds the gateway model itself, so eve's local sign-in is not used.
+
 `npm run doctor` checks the key without spending a token: Anthropic by `GET /v1/models/<model>`, the gateway by its credit balance and model list, an OpenAI-compatible endpoint by `GET /models`.
 
 ### Choose your sandbox settings

@@ -31,7 +31,9 @@ export function buildModel(config: ModelConfig, sessionId: string) {
       // Unset falls back to ANTHROPIC_API_KEY inside the SDK.
       ...(anthropic.apiKey ? { apiKey: anthropic.apiKey } : {}),
       headers: anthropic.headers,
-      fetch: observedFetch(sessionId, config.timeoutMs, withHeaders(anthropic.headers, anthropic)),
+      // The SDK already sends the configured headers, merged with its own (anthropic-beta is a list
+      // the SDK adds to); setting them again below it would replace that merged value.
+      fetch: observedFetch(sessionId, config.timeoutMs, withHeaders({}, anthropic)),
     });
     // Provider name "anthropic.messages": eve recognizes it and places the cache breakpoints.
     return provider(config.model);
@@ -43,7 +45,7 @@ export function buildModel(config: ModelConfig, sessionId: string) {
       // Unset falls back to AI_GATEWAY_API_KEY, then the Vercel OIDC token, inside the SDK.
       ...(gateway.apiKey ? { apiKey: gateway.apiKey } : {}),
       headers: gateway.headers,
-      fetch: observedFetch(sessionId, config.timeoutMs, withHeaders(gateway.headers, gateway)),
+      fetch: observedFetch(sessionId, config.timeoutMs, withHeaders({}, gateway)),
     });
     return provider(config.model);
   }

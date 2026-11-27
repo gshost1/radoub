@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { generateText, streamText } from "ai";
+import { generateText, streamText, tool } from "ai";
+import { z } from "zod";
 
 // eve's own rule for which models get prompt-cache breakpoints. It is internal to eve, so this
 // import pins the behavior radoub relies on: an eve upgrade that changes it fails here.
@@ -90,6 +91,32 @@ test("anthropic: eve's cache breakpoints reach the wire, and cache reads come ba
   assert.equal(result.usage.inputTokenDetails?.cacheWriteTokens, 300);
 });
 
+test("anthropic: a configured anthropic-beta is added to the betas the SDK needs, not put in their place", async () => {
+  anthropic.reply({ text: "ok" });
+  const start = anthropic.requests.length;
+  const model = buildModel(anthropicSettings({ RADOUB_MODEL_HEADERS: '{"anthropic-beta":"my-beta-2026-01-01"}' }), "s");
+  // A strict tool makes the SDK add a beta of its own.
+  const tools = { get_failure: tool({ description: "d", inputSchema: z.object({ run: z.string() }), strict: true }) };
+  await generateText({ model, prompt: "p", tools });
+  const betas = (anthropic.requests[start]!.headers["anthropic-beta"] ?? "").split(",").map((b) => b.trim());
+  assert.ok(betas.includes("my-beta-2026-01-01"), betas.join(","));
+  assert.ok(betas.some((b) => b.startsWith("structured-outputs-")), betas.join(","));
+});
+
+test("anthropic: eve's tool breakpoint reaches the wire on the last tool", async () => {
+  anthropic.reply({ text: "ok" });
+  const start = anthropic.requests.length;
+  const mark = { anthropic: { cacheControl: { type: "ephemeral" } } };
+  const tools = {
+    get_failure: tool({ description: "a", inputSchema: z.object({ run: z.string() }) }),
+    write_report: tool({ description: "b", inputSchema: z.object({ run: z.string() }), providerOptions: mark }),
+  };
+  await generateText({ model: buildModel(anthropicSettings(), "s"), prompt: "p", tools });
+  const sent = anthropic.requests[start]!.body.tools as { name: string; cache_control?: unknown }[];
+  assert.deepEqual(sent.at(-1)?.cache_control, { type: "ephemeral" });
+  assert.equal(sent[0]?.cache_control, undefined);
+});
+
 test("anthropic: eve recognizes the model and places breakpoints, 5 minutes unless set to 1 hour", () => {
   const model = buildModel(anthropicSettings(), "s");
   assert.ok(typeof model !== "string");
@@ -112,7 +139,7 @@ test("anthropic: a reasoning setting maps to adaptive thinking and effort; none 
   start = anthropic.requests.length;
   await generateText({ model: buildModel(anthropicSettings(), "s"), prompt: "p", reasoning: "none" });
   body = anthropic.requests[start]!.body;
-  assert.notEqual(body.thinking?.type, "disabled");
+  assert.equal(body.thinking?.type, "between_tools");
 });
 
 test("anthropic: a refused key is recorded for the breaker, and a hang is cut by radoub's timeout", async () => {

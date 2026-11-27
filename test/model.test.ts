@@ -101,6 +101,14 @@ test("settings that do not apply to the chosen provider are refused, not ignored
   assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL_PROMPT_CACHE_TTL: "1d" }, noKey), /RADOUB_MODEL_PROMPT_CACHE_TTL/);
   assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL: "anthropic/claude-sonnet-5-5" }, noKey), /bare Anthropic model id/);
   assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL_BASE_URL: "http://api.example/v1" }, noKey), /https/);
+  // A base URL left over from another provider must not receive this provider's key.
+  assert.throws(() => parseModelConfig({ ...anthropic, RADOUB_MODEL_BASE_URL: "https://api.inceptionlabs.ai/v1" }, noKey), /not api\.anthropic\.com.*PROXY/);
+  assert.throws(() => parseModelConfig({ RADOUB_MODEL: "a/b", RADOUB_MODEL_PROVIDER: "gateway", RADOUB_MODEL_BASE_URL: "https://api.inceptionlabs.ai/v1" }, noKey), /not ai-gateway\.vercel\.sh/);
+  assert.equal(parseModelConfig({ ...anthropic, RADOUB_MODEL_BASE_URL: "https://api.anthropic.com/v1/" }, noKey).anthropic?.baseUrl, "https://api.anthropic.com/v1");
+  assert.equal(
+    parseModelConfig({ ...anthropic, RADOUB_MODEL_BASE_URL: "https://llm-proxy.example/anthropic/v1", RADOUB_MODEL_BASE_URL_PROXY: "1" }, noKey).anthropic?.baseUrl,
+    "https://llm-proxy.example/anthropic/v1",
+  );
   assert.throws(() => parseModelConfig({ RADOUB_MODEL: "claude-sonnet-5-5" }, noKey), /creator\/model/, "a gateway id names its creator");
   assert.throws(() => parseModelConfig({ RADOUB_MODEL: "a/b", RADOUB_MODEL_PROMPT_CACHE_TTL: "1h" }, noKey), /anthropic only/);
   assert.throws(() => parseModelConfig({ RADOUB_MODEL: "m", RADOUB_MODEL_PROVIDER: "inception" }, noKey), /RADOUB_MODEL_BASE_URL is required/);

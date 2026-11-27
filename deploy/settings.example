@@ -34,6 +34,9 @@ RADOUB_MODEL=
 # anthropic: optional, default https://api.anthropic.com/v1. gateway: optional, default
 # https://ai-gateway.vercel.sh/v4/ai. OpenAI-compatible: required. Always https.
 #RADOUB_MODEL_BASE_URL=
+# anthropic and gateway refuse a base URL on another host (one left over from an earlier provider
+# would receive the key). Set this only for a proxy you trust with the key.
+#RADOUB_MODEL_BASE_URL_PROXY=1
 # Path to the provider key file (mode 0600). Without it: ANTHROPIC_API_KEY (anthropic), or
 # AI_GATEWAY_API_KEY then VERCEL_OIDC_TOKEN (gateway).
 #RADOUB_MODEL_API_KEY_PATH=
