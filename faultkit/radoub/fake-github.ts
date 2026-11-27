@@ -208,6 +208,15 @@ export async function startFakeGitHub(dir: string, opts: { owner?: string; repo?
       if (method === "GET" && path === "/installation/repositories") return json(res, 200, { repositories: [repository] });
       if (method === "GET" && /^\/repos\/[^/]+\/[^/]+\/installation$/.test(path)) return json(res, 200, { id: 1 });
       if (method === "GET" && path === `/repos/${fullName}`) return json(res, 200, repository);
+      if (method === "GET" && (m = path.match(new RegExp(`^/repos/${fullName}/git/ref/heads/(.+)$`)))) {
+        const name = decodeURIComponent(m[1]!);
+        try {
+          const sha = git(bare, ["rev-parse", "--verify", "-q", `refs/heads/${name}`]).trim();
+          return json(res, 200, { ref: `refs/heads/${name}`, object: { sha, type: "commit" } });
+        } catch {
+          return json(res, 404, { message: "Not Found" });
+        }
+      }
 
       if (method === "GET" && path === `/repos/${fullName}/actions/runs`) {
         const created = url.searchParams.get("created") ?? "";

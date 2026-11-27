@@ -98,3 +98,14 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   The sample failure is one line; this says nothing yet about real failures.
 - Model for the live service: `mercury-3` (owner's choice, 2026-11-25). Example settings are in
   `deploy/settings.example`. Not deployed yet.
+- Live service switched to native Anthropic `claude-sonnet-5-5`, effort medium (2026-11-27). Doctor 9/9.
+- First Sonnet 5.5 dry runs on real failures (2026-11-27, 9 runs on Keysreallysafe, agent-desktop,
+  tabref, etiage): 5 diagnoses right with a good patch, 3 correct `no-fix` on cancelled or flaky macOS
+  jobs, 1 plausible patch on a tag release. Prompt cache, measured from eve's usage events: 86 % of
+  input read from cache on a 622k-token run ($0.30 instead of $1.28), 65 % on a short one.
+- Audit of those runs found three issues, fixed in PR 15: a tag push (`v0.2.0`) was treated as a
+  branch (now report-only from intake; push_fix would have refused anyway); the model ran `python`
+  and `pip`, which the Vercel image lacks, and concluded Python tooling was missing (bootstrap links
+  them; the instructions now list what is installed and how to install Rust, a C toolchain and
+  more, measured at 10 s and 2 min); `get_failure` showed only the log tail, so a failing test named
+  far above the summary was missed (it now also returns the failure-looking lines above the tail).

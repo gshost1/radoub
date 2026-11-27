@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ModelRequest, Reply } from "../mock-model.ts";
+import { textOf, type ModelRequest, type Reply } from "../mock-model.ts";
 import type { Scenario, ScenarioContext } from "../scenario.ts";
 import { checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, STUBS, waitForReport, type World } from "./world.ts";
 
@@ -509,6 +509,28 @@ const ciResultMissing = scenario({
   },
 });
 
+const tagPushReportOnly = scenario({
+  name: "tag-push-report-only",
+  title: "A red run on a tag push: its head branch is a tag name, so there is nothing to push to",
+  fault: "workflow_run.head_branch is a tag (v9.9.9), not a branch on the remote",
+  asserts: ["the run is report-only from the start and the model is told why", "nothing is pushed and no branch is created"],
+  async run(ctx) {
+    const world = await createWorld(ctx, "tag-push-report-only");
+    const before = world.gh.remoteCommits().length;
+    const run = world.gh.addFailedRun({ head_branch: "v9.9.9" });
+    const address = world.address(run);
+    await world.poll();
+    await world.waitFor("the report", () => world.reportsFor(address).length === 1 && world.run(address)?.outcome);
+    const state = world.run(address);
+    ctx.check("the run is report-only, marked not a branch", state?.reportOnly === true && state.notABranch === true, JSON.stringify({ reportOnly: state?.reportOnly, notABranch: state?.notABranch }));
+    const told = world.model.requests.some((r) => (r.body.messages ?? []).some((m) => m.role === "user" && textOf(m).includes('"v9.9.9" is not a branch on the remote')));
+    ctx.check("the task message says why", told);
+    ctx.check("nothing was pushed, and no v9.9.9 branch exists", world.gh.remoteCommits().length === before && world.fixCommits().length === 0 && state?.fixShas.length === 0);
+    ctx.check("the run ends in one report, as no-fix", world.reportsFor(address).length === 1 && state?.outcome === "no-fix", `outcome ${state?.outcome}`);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
 export const scenarios: Scenario[] = [
   baseline,
   kill9MidModelCall,
@@ -522,4 +544,5 @@ export const scenarios: Scenario[] = [
   approvalHoldApprove,
   approvalHoldDeny,
   ciResultMissing,
+  tagPushReportOnly,
 ];

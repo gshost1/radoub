@@ -54,3 +54,31 @@ export function failedStepNames(steps?: { name: string; conclusion: string | nul
   if (primary.length > 0) return primary;
   return list.filter((s) => s.conclusion === "cancelled").map((s) => s.name);
 }
+
+/** What a failing line looks like across the toolchains radoub meets. */
+const ERROR_LINE =
+  /(##\[error\]|\berror(\[E\d+\])?:|\bError:|\bERROR\b|\bFAIL(ED|URE)?\b|\bfailed\b|panicked at|AssertionError|Traceback \(most recent call last\)|\bException\b|XCTAssert\w*\s+failed|\berror TS\d+|✗|✘|×\s)/;
+/** Lines that match the pattern but say nothing went wrong. */
+const NOT_AN_ERROR = /\b0 (failed|failures|errors?)\b|\bno errors?\b|--fail\b|continue-on-error|ignore-errors|errors?=0\b/i;
+
+/**
+ * The lines that look like failures in the part of the log the tail leaves out, with their line
+ * numbers: a long log's real error (a failed test's name, a compiler error) is often far above the
+ * summary at its end. At most `max`, the last ones kept, repeats dropped.
+ */
+export function errorLines(log: string, tailLines: number, max = 40): string[] {
+  const all = log.replace(/\r/g, "").split("\n").map((l) => l.replace(TIMESTAMP, ""));
+  while (all.length && all[all.length - 1] === "") all.pop();
+  const before = all.length - tailLines;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < before; i++) {
+    const line = all[i]!;
+    if (!ERROR_LINE.test(line) || NOT_AN_ERROR.test(line)) continue;
+    const key = line.trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(`${i + 1}: ${line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)} …` : line}`);
+  }
+  return out.length > max ? [`… ${out.length - max} earlier matching lines omitted`, ...out.slice(-max)] : out;
+}
