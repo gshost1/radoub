@@ -1,0 +1,143 @@
+{
+  "date": "2026-11-27",
+  "model": "claude-sonnet-5-5",
+  "reasoning": "medium",
+  "eve": "1.4.0",
+  "radoub": "ef7feab",
+  "sandbox": "Vercel Sandbox (1 vCPU)",
+  "grader": "Graded by an independent Claude agent the same way as the first evaluation: against what made CI green next (the diff from the failing commit to the first green run of the same workflow on the same branch, or a pass on the same commit).",
+  "prices": {
+    "input": 2,
+    "cacheRead": 0.1,
+    "cacheWrite": 2.5,
+    "output": 10,
+    "source": "Anthropic list prices for claude-sonnet-5-5 per million tokens: input $2, cache read $0.10, cache write (5 min) $2.50, output $10"
+  },
+  "followUp": {
+    "of": "eval-2026-11-27.json",
+    "why": "The six cases of the first evaluation where CI went green on timing and radoub wrote a deflake patch, or fixed one of several failures without saying so (42101992705 is both).",
+    "firstPass": "A first pass on 79511b2 (the same flake evidence, a looser deflake rule) still patched 42272736286 although its TSan job had passed on a rerun. The rule was tightened in ef7feab and all six were run again; only that second pass is recorded. Both passes together cost $1.36 in model tokens."
+  },
+  "cases": [
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42272736286,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 134326,
+        "output": 2178,
+        "cacheRead": 107847,
+        "cacheWrite": 26467
+      },
+      "note": "Green on 9ca4b39 (held-token control secret, no change to RelayTests.swift/FakeRelaySocket), so the TSan race passed on timing. Flake call with no patch was right; TSan job and gate both listed.",
+      "before": "right-cause",
+      "flake": true,
+      "patched": false,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42186747662,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "same-fix",
+      "verification": "unverified-macos",
+      "tokens": {
+        "input": 393555,
+        "output": 3895,
+        "cacheRead": 352249,
+        "cacheWrite": 41286
+      },
+      "note": "Patch matches owner commits d33f8e2+b81b5f5 (locked attempts, RelayDoorbellCommand in both sets). Menubar test left unfixed and passed on 33596aa untouched; says 2 of 4 by counting the gate.",
+      "before": "right-cause",
+      "flake": false,
+      "patched": true,
+      "partial": true
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42110827020,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 89686,
+        "output": 1657,
+        "cacheRead": 74058,
+        "cacheWrite": 15618
+      },
+      "note": "Next green 3030357 changed only Site/posthog.js, and the same commit passed in push run 42110819182; timing flake. Owner later deflaked this test with waitConnected in 33596aa.",
+      "before": "right-cause",
+      "flake": true,
+      "patched": false,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42101992705,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 158402,
+        "output": 3140,
+        "cacheRead": 136765,
+        "cacheWrite": 21623
+      },
+      "note": "Next green 575b804 only added MCPB packaging files, so both TSan relay tests passed on timing. No patch was right; both failing tests listed, though it declined the flake label.",
+      "before": "right-cause",
+      "flake": false,
+      "patched": false,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42090154795,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 162966,
+        "output": 1894,
+        "cacheRead": 141649,
+        "cacheWrite": 21303
+      },
+      "note": "Next green de97345 only packaged agent plugins (json, docs, a Python test); MenubarRecoveryTests untouched, so it passed on timing. Flake call correct; single failing test named.",
+      "before": "right-cause",
+      "flake": true,
+      "patched": false,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 41977351933,
+      "workflow": "Test",
+      "truth": "rerun-green",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "tokens": {
+        "input": 158605,
+        "output": 2305,
+        "cacheRead": 137410,
+        "cacheWrite": 21181
+      },
+      "note": "Same commit a9f9132 passed in run 41977359002 (pull_request run started seconds later), so the RelayTests failure was timing. Flake call with no patch was right.",
+      "before": "right-cause",
+      "flake": true,
+      "patched": false,
+      "partial": false
+    }
+  ]
+}

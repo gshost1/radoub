@@ -180,6 +180,30 @@ Prices: Anthropic list prices for claude-sonnet-5-5 per million tokens: input $2
 | a private repository | CI | owner's commit | `same-fix` | unverified | 223,277 | $0.10 | Same cause: the probe shell dies at the pids cap. An inner shell absorbs the failure; the owner counts from the host instead. Equivalent. |
 <!-- generated:live-eval:end -->
 
+### Follow-up: flake calls and partial fixes
+
+<!-- generated:live-eval-followup:start -->
+6 cases of `records/eval-2026-11-27.json`, run again as dry runs on 2026-11-27 with `claude-sonnet-5-5` (effort medium), radoub `ef7feab`. The six cases of the first evaluation where CI went green on timing and radoub wrote a deflake patch, or fixed one of several failures without saying so (42101992705 is both). Graded by an independent Claude agent the same way as the first evaluation: against what made CI green next (the diff from the failing commit to the first green run of the same workflow on the same branch, or a pass on the same commit).
+
+| Measure | Before | After |
+|---|---|---|
+| Grades | 6 `right-cause` | 1 `same-fix`, 5 `right-no-fix` |
+| Flake called, nothing pushed | – | 4 of 6 |
+| Patch written | – | 1 of 6 (1 labelled partial) |
+| Model cost | – | $0.61 ($0.10 per case) |
+
+A first pass on 79511b2 (the same flake evidence, a looser deflake rule) still patched 42272736286 although its TSan job had passed on a rerun. The rule was tightened in ef7feab and all six were run again; only that second pass is recorded. Both passes together cost $1.36 in model tokens.
+
+| Run | Before | After | Flake called | Patch | Cost | Note |
+|---|---|---|---|---|---:|---|
+| [gshost1/Keysreallysafe #42272736286](https://github.com/gshost1/Keysreallysafe/actions/runs/42272736286) | `right-cause` | `right-no-fix` | yes | no | $0.10 | Green on 9ca4b39 (held-token control secret, no change to RelayTests.swift/FakeRelaySocket), so the TSan race passed on timing. Flake call with no patch was right; TSan job and gate both listed. |
+| [gshost1/Keysreallysafe #42186747662](https://github.com/gshost1/Keysreallysafe/actions/runs/42186747662) | `right-cause` | `same-fix` | no | partial | $0.18 | Patch matches owner commits d33f8e2+b81b5f5 (locked attempts, RelayDoorbellCommand in both sets). Menubar test left unfixed and passed on 33596aa untouched; says 2 of 4 by counting the gate. |
+| [gshost1/Keysreallysafe #42110827020](https://github.com/gshost1/Keysreallysafe/actions/runs/42110827020) | `right-cause` | `right-no-fix` | yes | no | $0.06 | Next green 3030357 changed only Site/posthog.js, and the same commit passed in push run 42110819182; timing flake. Owner later deflaked this test with waitConnected in 33596aa. |
+| [gshost1/Keysreallysafe #42101992705](https://github.com/gshost1/Keysreallysafe/actions/runs/42101992705) | `right-cause` | `right-no-fix` | no | no | $0.10 | Next green 575b804 only added MCPB packaging files, so both TSan relay tests passed on timing. No patch was right; both failing tests listed, though it declined the flake label. |
+| [gshost1/Keysreallysafe #42090154795](https://github.com/gshost1/Keysreallysafe/actions/runs/42090154795) | `right-cause` | `right-no-fix` | yes | no | $0.09 | Next green de97345 only packaged agent plugins (json, docs, a Python test); MenubarRecoveryTests untouched, so it passed on timing. Flake call correct; single failing test named. |
+| [gshost1/Keysreallysafe #41977351933](https://github.com/gshost1/Keysreallysafe/actions/runs/41977351933) | `right-cause` | `right-no-fix` | yes | no | $0.09 | Same commit a9f9132 passed in run 41977359002 (pull_request run started seconds later), so the RelayTests failure was timing. Flake call with no patch was right. |
+<!-- generated:live-eval-followup:end -->
+
 **What it shows.** The grader found no case wrong. On the four code failures outside Swift (agent-desktop, tabref, the two private repositories) radoub named the cause and wrote the same fix as the one that made CI green, or an equivalent one; one of the four was rerun and passing in the sandbox, the other three were checked only after the fix. On one Swift run it made the owner's own fix. In one case (agent-desktop) what made CI green was radoub's own earlier live fix, not the owner's, so that case shows agreement with a fix CI confirmed, not with a person. A case cost about ten cents, because 91 % of what the model read came from the prompt cache. The six runs on cancelled macOS runners, where the right answer was to push nothing, took 33k to 35k tokens each.
 
 **What it shows is weak.** The grader is one model, and the answer key is whatever made CI green next, which is not the only right fix. It named three weak spots. Where CI went green on timing, not code, radoub wrote a deflake patch five times instead of calling a flake; the patches are plausible, and in one case the owner later added the same wait elsewhere. On two Swift runs it fixed one of several failures and left the rest red. And macOS jobs cannot be rerun in its Linux sandboxes, so every Swift fix is `unverified-macos` and waits for a person. One report also said `verified-locally` while its own notes said the test was only run after the fix; the instructions now require a failing run before any edit (PR #16).
