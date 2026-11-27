@@ -47,6 +47,8 @@ RADOUB_MODEL=
 # refuse it (Sonnet 5.5 gets its lowest setting instead).
 #RADOUB_MODEL_REASONING=
 #RADOUB_MODEL_CONTEXT_TOKENS=256000
+# A model request is aborted when its answer stalls this long: no response headers, or no new
+# bytes of a streamed answer. A long answer that keeps streaming is never cut.
 #RADOUB_MODEL_TIMEOUT_SECONDS=300
 # anthropic only: lifetime of each cache breakpoint, 5m (default) or 1h. A 1-hour write costs more;
 # it pays off when calls in one session are often more than five minutes apart.

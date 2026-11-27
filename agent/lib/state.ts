@@ -81,6 +81,8 @@ export interface RunRecord {
     shown?: string;
     at: string;
   };
+  /** When push_fix last ran to an end (pushed, saved, refused or failed), or a person decided. */
+  pushTriedAt?: string;
   /** The open approval request for the proposed fix, while the turn waits on a person. */
   approval?: { interactionId: string; at: string; reported?: boolean; patchSha256?: string };
   /** The patch a person approved. push_fix pushes a held fix only when it is exactly this one. */

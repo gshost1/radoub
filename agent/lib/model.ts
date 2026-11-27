@@ -54,7 +54,7 @@ export interface ModelConfig {
   /** Left unset to send no reasoning setting at all. */
   reasoning?: Reasoning;
   contextTokens: number;
-  /** Aborts a model request that has not finished after this long. */
+  /** Aborts a model request whose answer stalls this long: no headers, or no new bytes of the body. */
   timeoutMs: number;
 }
 

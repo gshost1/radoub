@@ -4,6 +4,7 @@ import { z } from "zod";
 import { settleOutcome } from "../lib/ledger.ts";
 import { addCiLine } from "../lib/reports.ts";
 import { getRunFor } from "../lib/state.ts";
+import { inRunOrder } from "../lib/run-lock.ts";
 
 export default defineTool({
   description:
@@ -13,16 +14,18 @@ export default defineTool({
     commit: z.string().regex(/^[0-9a-f]{40}$/),
   }),
   async execute({ run: address, commit }, ctx) {
-    const run = getRunFor(address, ctx.session.id);
-    if (!run.issueNumber) throw new Error("No report issue yet; call write_report first.");
-    if (!run.fixShas.includes(commit)) throw new Error("That commit is not a fix pushed for this run.");
-    // The conclusion is what GitHub reported for the workflow that failed, never what the model says.
-    const ci = run.ci;
-    if (!ci || ci.sha !== commit) throw new Error("No CI result has arrived for that commit yet.");
-    const { conclusion } = ci;
-    const line = `- \`${commit.slice(0, 7)}\`: ${conclusion === "success" ? "green" : "red"}${ci.url ? ` (${ci.url})` : ""}`;
-    const issue = await addCiLine(address, line, conclusion === "success" ? "fix-green" : "fix-red", conclusion === "success");
-    await settleOutcome(address);
-    return { issue: issue ?? undefined, conclusion };
+    return inRunOrder(address, async () => {
+      const run = getRunFor(address, ctx.session.id);
+      if (!run.issueNumber) throw new Error("No report issue yet; call write_report first.");
+      if (!run.fixShas.includes(commit)) throw new Error("That commit is not a fix pushed for this run.");
+      // The conclusion is what GitHub reported for the workflow that failed, never what the model says.
+      const ci = run.ci;
+      if (!ci || ci.sha !== commit) throw new Error("No CI result has arrived for that commit yet.");
+      const { conclusion } = ci;
+      const line = `- \`${commit.slice(0, 7)}\`: ${conclusion === "success" ? "green" : "red"}${ci.url ? ` (${ci.url})` : ""}`;
+      const issue = await addCiLine(address, line, conclusion === "success" ? "fix-green" : "fix-red", conclusion === "success");
+      await settleOutcome(address);
+      return { issue: issue ?? undefined, conclusion };
+    });
   },
 });

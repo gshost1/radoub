@@ -31,29 +31,67 @@ export function lastSeen(sessionId: string, now = Date.now(), maxAgeMs = 10 * 60
   return seen && now - seen.at <= maxAgeMs ? seen : undefined;
 }
 
-/** A fetch that records each answer's status for `sessionId` and aborts after `timeoutMs`. */
+/**
+ * A fetch that records each answer's status for `sessionId`, and aborts a request whose answer
+ * stalls: no response headers within `timeoutMs`, or no new bytes of the body for `timeoutMs`.
+ * An idle limit, not a total one: a long answer that keeps streaming (thinking, a big patch, the
+ * provider's keep-alive pings) is never cut, and a stream that stops mid-answer still is.
+ */
 export function observedFetch(sessionId: string, timeoutMs: number, inner: typeof fetch = fetch): typeof fetch {
   return async (input, init) => {
-    const timeout = AbortSignal.timeout(timeoutMs);
-    const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    const stall = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    let phase = "no response headers";
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const detail = `${phase} for ${Math.round(timeoutMs / 1000)} s; radoub aborted the request`;
+        recordSeen(sessionId, { detail, at: Date.now() });
+        stall.abort(new DOMException(detail, "TimeoutError"));
+      }, timeoutMs);
+      timer.unref?.();
+    };
+    const signal = init?.signal ? AbortSignal.any([init.signal, stall.signal]) : stall.signal;
+    // The caller giving up ends the watch too.
+    init?.signal?.addEventListener("abort", () => clearTimeout(timer), { once: true });
+    arm();
     let response: Response;
     try {
       response = await inner(input, { ...init, signal });
     } catch (error) {
+      clearTimeout(timer);
       recordSeen(sessionId, { detail: String((error as Error)?.message ?? error).slice(0, 300), at: Date.now() });
       throw error;
     }
-    if (response.ok) {
+    if (!response.ok) {
+      let detail: string | undefined;
+      try {
+        detail = (await response.clone().text()).slice(0, 300);
+      } catch {
+        // The status is what matters.
+      }
+      recordSeen(sessionId, { status: response.status, detail, at: Date.now() });
+    } else {
       recordSeen(sessionId, { status: response.status, at: Date.now() });
+    }
+    if (!response.body) {
+      clearTimeout(timer);
       return response;
     }
-    let detail: string | undefined;
-    try {
-      detail = (await response.clone().text()).slice(0, 300);
-    } catch {
-      // The status is what matters.
-    }
-    recordSeen(sessionId, { status: response.status, detail, at: Date.now() });
-    return response;
+    // From here every chunk of the body restarts the clock.
+    phase = "no new data in the answer";
+    arm();
+    const watched = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          arm();
+          controller.enqueue(chunk);
+        },
+        flush() {
+          clearTimeout(timer);
+        },
+      }),
+    );
+    return new Response(watched, { status: response.status, statusText: response.statusText, headers: response.headers });
   };
 }
