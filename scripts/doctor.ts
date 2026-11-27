@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createPrivateKey, createSign } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { appId, appPrivateKey, appSlug, botIdentity, github, owner, reportRepo, USER_AGENT } from "../agent/lib/config.ts";
 import { parseModelConfig, requestHeaders, userAgent } from "../agent/lib/model.ts";
@@ -28,7 +29,7 @@ export function parseEnvFile(text: string): Record<string, string> {
     const key = line.slice(0, eq).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
     let value = line.slice(eq + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
       value = value.slice(1, -1);
     }
     out[key] = value;
@@ -56,8 +57,11 @@ async function runDoctor(env: Env): Promise<number> {
     console.log(`[${level}] ${name}: ${detail}`);
   };
 
-  const checkKeyMode = (label: string, path: string | undefined) => {
-    if (!path?.trim()) return;
+  const checkKeyMode = (label: string, envName: string, path: string | undefined, required = false) => {
+    if (!path?.trim()) {
+      if (required) report("FAIL", label, `${envName} is not set. See deploy/settings.example.`);
+      return;
+    }
     const p = resolve(path.trim());
     if (!existsSync(p)) {
       report("FAIL", label, `file does not exist (${p})`);
@@ -90,9 +94,9 @@ async function runDoctor(env: Env): Promise<number> {
   }
 
   // 2. Key file permissions
-  checkKeyMode("key:github", env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH);
-  checkKeyMode("key:model", env.RADOUB_MODEL_API_KEY_PATH);
-  checkKeyMode("key:vercel", env.RADOUB_VERCEL_TOKEN_PATH);
+  checkKeyMode("key:github", "RADOUB_GITHUB_APP_PRIVATE_KEY_PATH", env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH, true);
+  checkKeyMode("key:model", "RADOUB_MODEL_API_KEY_PATH", env.RADOUB_MODEL_API_KEY_PATH);
+  checkKeyMode("key:vercel", "RADOUB_VERCEL_TOKEN_PATH", env.RADOUB_VERCEL_TOKEN_PATH);
 
   // 3. GitHub App auth, permissions & installed repos
   if (ghAppId && ghAppSlug && ghReportRepo && env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH?.trim() && existsSync(env.RADOUB_GITHUB_APP_PRIVATE_KEY_PATH.trim())) {
@@ -131,20 +135,25 @@ async function runDoctor(env: Env): Promise<number> {
           const tokRes = await fetch(`${ghApiUrl}/app/installations/${inst.id}/access_tokens`, { method: "POST", headers, signal: AbortSignal.timeout(15_000) });
           if (!tokRes.ok) continue;
           const { token } = (await tokRes.json()) as { token: string };
-          const rRes = await fetch(`${ghApiUrl}/installation/repositories?per_page=100`, {
-            headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": USER_AGENT },
-            signal: AbortSignal.timeout(15_000),
-          });
-          if (!rRes.ok) continue;
-          const rData = (await rRes.json()) as { repositories?: { full_name: string }[] };
-          for (const repo of rData.repositories ?? []) repos.push(repo.full_name);
+          for (let page = 1; page <= 10; page++) {
+            const rRes = await fetch(`${ghApiUrl}/installation/repositories?per_page=100&page=${page}`, {
+              headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": USER_AGENT },
+              signal: AbortSignal.timeout(15_000),
+            });
+            if (!rRes.ok) break;
+            const rData = (await rRes.json()) as { repositories?: { full_name: string }[] };
+            const batch = rData.repositories ?? [];
+            for (const repo of batch) repos.push(repo.full_name);
+            if (batch.length < 100) break;
+          }
         }
         if (!repos.includes(ghReportRepo)) {
           report("FAIL", "github-repos", `report repo "${ghReportRepo}" is NOT in the App installation (${repos.length} repo(s) installed: ${repos.join(", ") || "none"})`);
         } else {
-          const watched = repos.filter((r) => r !== ghReportRepo);
+          const ownerPrefix = `${ghOwner}/`;
+          const watched = repos.filter((r) => r !== ghReportRepo && r.startsWith(ownerPrefix));
           if (watched.length === 0) {
-            report("WARN", "github-repos", `installed only on report repo "${ghReportRepo}"; add at least one watched repo`);
+            report("WARN", "github-repos", `installed only on report repo "${ghReportRepo}"; add at least one watched repo under ${ghOwner}`);
           } else {
             report("PASS", "github-repos", `report repo + ${watched.length} watched repo(s): ${watched.join(", ")}`);
           }
@@ -234,12 +243,17 @@ async function runDoctor(env: Env): Promise<number> {
   return failed === 0 ? 0 : 1;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = process.argv.slice(2);
   let envFile: string | undefined;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--env") envFile = args[++i];
-    else {
+    if (args[i] === "--env") {
+      envFile = args[++i];
+      if (!envFile) {
+        console.error("Missing path after --env. Usage: npm run doctor [-- --env <path>]");
+        process.exit(2);
+      }
+    } else {
       console.error(`Unknown argument: ${args[i]}. Usage: npm run doctor [-- --env <path>]`);
       process.exit(2);
     }

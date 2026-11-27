@@ -145,7 +145,7 @@ Run `radoub` as a `systemd --user` service pointing `EnvironmentFile=` at `~/.co
 ## Day-to-day operations
 
 - **Heartbeat:** `curl -s http://127.0.0.1:<port>/ci/status`
-- **Manual poll:** `curl -s -X POST -H "authorization: Bearer $(cat $RADOUB_STATE_DIR/operator-token)" http://127.0.0.1:<port>/ci/poll`
+- **Manual poll:** `printf 'header = "authorization: Bearer %s"\n' "$(cat "$RADOUB_STATE_DIR/operator-token")" | curl -fsS --config - -X POST http://127.0.0.1:<port>/ci/poll`
 - **Dry-run a past failure** (pushes nothing, opens no issue): `POST /ci/dry-run` with `{"repo":"<owner>/<repo>","runId":123456}`
 - **Approve or deny a held fix:** `RADOUB_STATE_DIR=<state-dir> deploy/approve.sh '<owner/repo#run.attempt>' approve|deny <patch-id>`
 - **Emergency stop:** `touch $RADOUB_STATE_DIR/STOP` *(remove the file to resume)*

@@ -52,6 +52,7 @@ test("doctor parseEnvFile reads KEY=VALUE lines, ignores comments, and strips ma
     RADOUB_OWNER=acme
     RADOUB_MODEL="mercury-3"
     RADOUB_MODEL_HEADERS='{"x-a":"1"}'
+    SINGLE_QUOTE="
     EMPTY=
     not-a-key=ignored
   `);
@@ -59,6 +60,7 @@ test("doctor parseEnvFile reads KEY=VALUE lines, ignores comments, and strips ma
     RADOUB_OWNER: "acme",
     RADOUB_MODEL: "mercury-3",
     RADOUB_MODEL_HEADERS: '{"x-a":"1"}',
+    SINGLE_QUOTE: '"',
     EMPTY: "",
   });
 });
