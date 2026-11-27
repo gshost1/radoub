@@ -130,6 +130,25 @@ Run it: `npm ci && npm run build:stub && npm run faultkit`. Results go to `fault
 Models named in the ledger: `claude-sonnet-5-5`. 2 older lines do not name one.
 <!-- generated:ledger:end -->
 
+### Graded
+
+<!-- generated:live-grades:start -->
+3 live runs graded the way the evaluation on real failures was: radoub's report and patch against what made CI green next on the same branch, by `claude-sonnet-5-5`. Grader cost $0.03.
+
+| Grade | Runs |
+|---|---:|
+| `same-fix` | 1 |
+| `right-cause` | 2 |
+| `right-no-fix` | 0 |
+| `wrong` | 0 |
+
+| Run | Workflow | Outcome | What made it green | Grade | Note |
+|---|---|---|---|---|---|
+| [gshost1/agent-desktop #45902779731](https://github.com/gshost1/agent-desktop/actions/runs/45902779731) | CI (pull_request) | `fix-green` | radoub's fix, CI green | `same-fix` | The diagnosis is correct: the test helper didn't parse fromJSON() matrix rows. The patch is identical to the answer key, and CI went green on it. |
+| [gshost1/tabref #45911448153](https://github.com/gshost1/tabref/actions/runs/45911448153) | CI (pull_request) | `no-fix` | owner's commit | `right-cause` | Correct diagnosis: `holds_profile` is an unused import on non-Linux targets. The patch gates the top-level import with cfg(linux) instead of moving it into the test, and it was proposed but not pushed. |
+| a private repository | CI (pull_request) | `no-fix` | owner's commit | `right-cause` | Correctly found that the check ran before the model received push_fix's refusal. But it proposed reverting pushPending instead of fixing the scenario's wait, and nothing was pushed. |
+<!-- generated:live-grades:end -->
+
 The three runs so far, as their reports say:
 
 - agent-desktop, a CI run on a pull request (2026-11-26, then on `mercury-3`): fixed, pushed, and the next CI run on the fix was green, 13 minutes after radoub saw the red run.
