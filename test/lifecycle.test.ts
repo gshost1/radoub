@@ -6,8 +6,8 @@ import { test } from "node:test";
 
 import { supersededRuns } from "../agent/lib/filter.ts";
 import { deriveOutcome, latestPerRun, ledgerLine } from "../agent/lib/ledger.ts";
-import { applyCompleted, applyFailed, applyWatchdog, MAX_FINISH_NUDGES, MAX_MODEL_RETRIES, MAX_REQUEUES, toFailure } from "../agent/lib/lifecycle.ts";
-import { FAILURES_TO_OPEN, type Failure } from "../agent/lib/outage.ts";
+import { applyCompleted, applyFailed, applyModelProbe, applyWatchdog, MAX_FINISH_NUDGES, MAX_MODEL_RETRIES, MAX_REQUEUES, toFailure } from "../agent/lib/lifecycle.ts";
+import { FAILURES_TO_OPEN, MODEL_PROBE_ADDRESS, type Failure } from "../agent/lib/outage.ts";
 import { agentErrorReport, outageReport, quoteUpstream } from "../agent/lib/report.ts";
 import type { RunRecord, State } from "../agent/lib/state.ts";
 
@@ -316,4 +316,79 @@ test("one run is not the outage probe forever, and a requeue waits its time", as
   assert.deepEqual(await takeRequeues(true), [], "another run gets to be the probe");
   assert.equal(loadState().runs["acme/x#1.1"]!.restarts, MAX_PROBES_PER_RUN);
   assert.equal(loadState().runs["acme/x#1.1"]!.requeues ?? 0, 0, "probes do not use up the retry budget");
+});
+
+// --- the model probe: an outage probe with no red run ---
+
+function inOutage(): State {
+  const s = state();
+  applyFailed(s, "nobody", fail("MODEL_CALL_FAILED", 403), true, at(0));
+  assert.ok(s.outage, "a 403 opens the outage");
+  return s;
+}
+
+test("an answered model probe closes the outage exactly as a completed turn does", () => {
+  const s = inOutage();
+  const since = s.outage!.since;
+  s.outage!.probes = 2;
+  s.outage!.probeAddress = MODEL_PROBE_ADDRESS;
+  const { closed } = applyModelProbe(s, since, { ok: true, inputTokens: 14, outputTokens: 1 }, at(90 * MIN));
+  assert.equal(closed?.since, since);
+  assert.equal(s.outage, undefined);
+  // The poll looks back to the outage start (capped there), and the alert is owed its close.
+  assert.equal(s.health.catchUpSince, since);
+  assert.equal(s.health.alertToClose?.until, at(90 * MIN).toISOString());
+  assert.deepEqual(s.health.lastOutage, { since, until: at(90 * MIN).toISOString(), kind: "auth", probes: 2 });
+  assert.equal(s.health.consecutiveFailures, 0);
+  assert.deepEqual(s.health.lastModelProbe, { at: at(90 * MIN).toISOString(), ok: true, inputTokens: 14, outputTokens: 1 });
+});
+
+test("a failed model probe keeps the outage open and frees the probe slot", () => {
+  const s = inOutage();
+  const since = s.outage!.since;
+  s.outage!.probes = 1;
+  s.outage!.probeAddress = MODEL_PROBE_ADDRESS;
+  const next = s.outage!.nextProbeAt;
+  const { closed } = applyModelProbe(s, since, { ok: false, status: 403, message: "denied" }, at(31 * MIN));
+  assert.equal(closed, undefined);
+  assert.equal(s.outage?.since, since);
+  assert.equal(s.outage?.probeAddress, undefined);
+  assert.equal(s.outage?.nextProbeAt, next, "the backoff set when the probe was sent stands");
+  assert.equal(s.health.lastModelError?.code, "MODEL_PROBE_FAILED");
+  assert.equal(s.health.lastModelError?.status, 403);
+  assert.equal(s.health.alertToClose, undefined);
+});
+
+test("a model probe with no HTTP status counts as a model failure, not a problem with one run", () => {
+  const s = inOutage();
+  const before = s.health.consecutiveFailures;
+  applyModelProbe(s, s.outage!.since, { ok: false, message: "fetch failed" }, at(31 * MIN));
+  assert.equal(s.health.consecutiveFailures, before + 1);
+  assert.equal(s.health.lastModelError?.code, "MODEL_PROBE_FAILED");
+});
+
+test("a model probe for an outage that is already over changes nothing but the heartbeat", () => {
+  const s = inOutage();
+  const since = s.outage!.since;
+  applyCompleted(s, "nobody", at(40 * MIN));
+  const closing = s.health.alertToClose;
+  applyModelProbe(s, since, { ok: false, status: 503 }, at(41 * MIN));
+  assert.equal(s.outage, undefined, "a late failed probe does not reopen anything");
+  assert.equal(s.health.consecutiveFailures, 0);
+  assert.equal(s.health.alertToClose, closing);
+  // A late answer for an older outage does not close a newer one either.
+  applyFailed(s, "nobody", fail("MODEL_CALL_FAILED", 401), true, at(50 * MIN));
+  applyModelProbe(s, since, { ok: true }, at(51 * MIN));
+  assert.equal((s as State).outage?.since, at(50 * MIN).toISOString());
+  assert.equal(s.health.lastModelProbe?.ok, true);
+});
+
+test("a model probe refused for the request itself leaves the outage as it was but shows why", () => {
+  const s = inOutage();
+  const before = s.health.consecutiveFailures;
+  applyModelProbe(s, s.outage!.since, { ok: false, status: 404, message: "model not found" }, at(31 * MIN));
+  assert.ok(s.outage);
+  assert.equal(s.health.consecutiveFailures, before, "a 404 says nothing about the provider's health");
+  assert.equal(s.health.lastModelError?.status, 404);
+  assert.equal(s.health.lastModelError?.code, "MODEL_PROBE_FAILED");
 });

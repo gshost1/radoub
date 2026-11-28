@@ -141,6 +141,14 @@ export function rerunCancelledEnabled(env: Env = process.env): boolean {
   throw new Error("RADOUB_RERUN_CANCELLED must be 0 or 1.");
 }
 
+/**
+ * The most output tokens of one model probe (an outage probe sent when no red run is waiting).
+ * 0 turns model probes off: then an outage stays open until a red run can be the probe.
+ */
+export function modelProbeMaxTokens(env: Env = process.env): number {
+  return int(env, "RADOUB_PROBE_MAX_TOKENS", 16, 0, 64);
+}
+
 export function poll(env: Env = process.env): PollConfig {
   return {
     lookbackMs: int(env, "RADOUB_LOOKBACK_MINUTES", 120, 5, 7 * 24 * 60) * 60_000,

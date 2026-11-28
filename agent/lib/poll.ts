@@ -1,14 +1,15 @@
 // One poll tick: what the schedule runs every minute, and what POST /ci/poll runs on demand.
 // It obeys the kill switch and the outage breaker, writes whatever reports are owed, and then
 // dispatches new red runs, CI results on our fixes, and queued restarts.
-import { botLogin, owner, poll as pollConfig, probeTiming } from "./config.ts";
+import { botLogin, modelProbeMaxTokens, owner, poll as pollConfig, probeTiming } from "./config.ts";
 import { supersededRuns, type WorkflowRunEvent } from "./filter.ts";
 import { appInstallations, installationTokenById, raw } from "./github.ts";
 import { accept, consider, forget, releaseFollowup, restoreRequeue, takePendingNudges, takeRequeues, type Candidate, type Dispatch } from "./intake.ts";
 import { ciVerdict, LOOKUP_AFTER_MS, markCiMissing, waitingForCi } from "./ci-wait.ts";
-import { applyWatchdog, flush, killSwitchOn } from "./lifecycle.ts";
+import { applyModelProbe, applyWatchdog, flush, killSwitchOn } from "./lifecycle.ts";
 import { notifyRun } from "./notify.ts";
-import { pollFinished, pollPlan, probeSent, type PollPlan } from "./outage.ts";
+import { MODEL_PROBE_ADDRESS, modelProbeMayClose, pollFinished, pollPlan, probeSent, type PollPlan } from "./outage.ts";
+import { sendModelProbe, type ModelProbe } from "./probe.ts";
 import { rerunVerdict, settleRerun, waitingReruns } from "./rerun.ts";
 import { loadState, updateState } from "./state.ts";
 
@@ -21,6 +22,8 @@ export interface PollSummary {
   dispatched: string[];
   restarted: string[];
   errors: string[];
+  /** Set when this tick sent a model probe (no red run was waiting to be the probe). */
+  modelProbe?: "ok" | "failed";
 }
 
 type Repo = NonNullable<WorkflowRunEvent["repository"]>;
@@ -144,11 +147,49 @@ function inFlight(): number {
   return Object.values(loadState().runs).filter((r) => !r.dryRun && !r.reported && !r.outcome && !r.pendingError && !r.requeue && !r.approval).length;
 }
 
-export async function runPoll(send: Send): Promise<PollSummary> {
+/**
+ * A due probe that no red run could take: one tiny model request instead, so an outage can close
+ * with no red run arriving. Its backoff is the probe schedule the breaker already keeps.
+ */
+async function probeModel(probe: ModelProbe, summary: PollSummary): Promise<void> {
+  let maxTokens: number;
+  let timing: ReturnType<typeof probeTiming>;
+  try {
+    maxTokens = modelProbeMaxTokens();
+    timing = probeTiming();
+  } catch (error) {
+    // A bad setting must not fail the whole tick in the middle of an outage.
+    console.error("poll: model probe skipped", error);
+    summary.errors.push(`model probe: ${String((error as Error).message ?? error).slice(0, 200)}`);
+    return;
+  }
+  if (maxTokens === 0) return;
+  const outage = loadState().outage;
+  // A rate limit depends on load: a tiny request gets through while real turns still would not.
+  if (!outage || !modelProbeMayClose(outage)) return;
+  const sent = await updateState((s) => {
+    if (s.outage?.since !== outage.since) return false;
+    // A run still out as the probe stays recorded as such.
+    const running = s.outage.probeAddress;
+    probeSent(s.outage, MODEL_PROBE_ADDRESS, new Date(), timing);
+    if (running && running !== MODEL_PROBE_ADDRESS) s.outage.probeAddress = running;
+    return true;
+  });
+  if (!sent) return;
+  console.log("poll: probing the model (no red run waiting)");
+  const outcome = await probe(maxTokens);
+  summary.modelProbe = outcome.ok ? "ok" : "failed";
+  const { closed } = await updateState((s) => applyModelProbe(s, outage.since, outcome, new Date(), timing));
+  console.log(outcome.ok ? "poll: model probe answered" : "poll: model probe failed", outcome.status ?? "", closed ? "; outage closed" : "");
+  // The alert: updated with the probe count, or closed.
+  await flush();
+}
+
+export async function runPoll(send: Send, probe: ModelProbe = sendModelProbe): Promise<PollSummary> {
   if (shared[RUNNING]) return { mode: "busy", dispatched: [], restarted: [], errors: [] };
   shared[RUNNING] = true;
   try {
-    return await within(tick(send), TICK_TIMEOUT_MS, "poll tick");
+    return await within(tick(send, probe), TICK_TIMEOUT_MS, "poll tick");
   } catch (error) {
     // A stuck tick must not stop polling for good, and must show on the heartbeat.
     console.error("poll tick failed", error);
@@ -162,7 +203,7 @@ export async function runPoll(send: Send): Promise<PollSummary> {
   }
 }
 
-async function tick(send: Send): Promise<PollSummary> {
+async function tick(send: Send, probe: ModelProbe): Promise<PollSummary> {
   const summary: PollSummary = { mode: "all", dispatched: [], restarted: [], errors: [] };
   const now = new Date();
   const config = pollConfig();
@@ -281,8 +322,13 @@ async function tick(send: Send): Promise<PollSummary> {
       s.health.lastPollAt = now.toISOString();
       s.health.lastPollError = { at: now.toISOString(), message: String((error as Error).message ?? error).slice(0, 300) };
     });
+    // GitHub failing says nothing about the model: the due probe still goes.
+    if (probeLeft > 0 && plan.mode === "probe") await probeModel(probe, summary);
     return summary;
   }
+
+  // A due probe and no red run took it.
+  if (probeLeft > 0 && plan.mode === "probe") await probeModel(probe, summary);
 
   await updateState((s) => {
     // The catch-up window after an outage is only done when every repository was listed.

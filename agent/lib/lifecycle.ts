@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 import { probeTiming, stateDir } from "./config.ts";
 import { appendLedger, ledgerLine } from "./ledger.ts";
-import { classify, DEFAULT_TIMING, probeDelayMs, recordCompletedTurn, recordFailure, type Failure, type Outage, type ProbeTiming } from "./outage.ts";
+import { classify, DEFAULT_TIMING, MODEL_PROBE_ADDRESS, probeDelayMs, recordCompletedTurn, recordFailure, type Failure, type Outage, type ProbeTiming } from "./outage.ts";
+import type { ModelProbeOutcome } from "./probe.ts";
 import { agentErrorReport, heldReport, outageReport, quoteUpstream, rerunLabel, rerunLine } from "./report.ts";
 import { addCiLine, addRerunLine, upsertOutageAlert, upsertRunReport } from "./reports.ts";
 import { notifyOutage, notifyRun } from "./notify.ts";
@@ -111,6 +112,34 @@ export function applyCompleted(state: State, sessionId: string, now: Date): Comp
   run.restarts = (run.restarts ?? 0) + 1;
   run.nudge = "finish";
   return { address: run.address, closed, finish: "queued" };
+}
+
+/**
+ * A model probe came back, sent for the outage that started at `outageSince`. An answer closes the
+ * outage exactly as a completed turn does (the poll then looks back to its start, capped). A
+ * failure counts like a failed probe run: the next probe goes after the backoff already scheduled.
+ */
+export function applyModelProbe(state: State, outageSince: string, outcome: ModelProbeOutcome, now: Date, timing: ProbeTiming = DEFAULT_TIMING): { closed?: Outage } {
+  state.health.lastModelProbe = {
+    at: now.toISOString(),
+    ok: outcome.ok,
+    ...(outcome.status !== undefined ? { status: outcome.status } : {}),
+    ...(outcome.inputTokens !== undefined ? { inputTokens: outcome.inputTokens } : {}),
+    ...(outcome.outputTokens !== undefined ? { outputTokens: outcome.outputTokens } : {}),
+  };
+  // The outage it was sent for is over already (a turn completed meanwhile): nothing to decide.
+  if (state.outage?.since !== outageSince) return {};
+  if (state.outage.probeAddress === MODEL_PROBE_ADDRESS) delete state.outage.probeAddress;
+  if (outcome.ok) {
+    const closed = recordCompletedTurn(state, now);
+    if (closed) state.health.alertToClose = { outage: closed, until: now.toISOString() };
+    return { closed };
+  }
+  const failure = toFailure({ code: "MODEL_PROBE_FAILED", message: outcome.message }, outcome.status, now);
+  recordFailure(state, failure, now, timing);
+  // A refusal about the request (a retired model id, a 400) still shows on the heartbeat.
+  state.health.lastModelError = failure;
+  return {};
 }
 
 /** Runs dispatched long ago that still have no report and nothing queued: the catch-all. */
