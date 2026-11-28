@@ -69,7 +69,12 @@ export interface RunState {
 export interface AgentState {
   runs: Record<string, RunState>;
   fixes: Record<string, { address: string }>;
-  health: { consecutiveFailures: number; lastOutage?: { since: string; until: string; kind: string; probes: number }; alertToClose?: unknown };
+  health: {
+    consecutiveFailures: number;
+    lastOutage?: { since: string; until: string; kind: string; probes: number };
+    alertToClose?: unknown;
+    lastModelProbe?: { at: string; ok: boolean; status?: number };
+  };
   outage?: { since: string; kind: string; probes: number; nextProbeAt: string; alertIssue?: number; failure: { code: string; status?: number } };
 }
 
@@ -88,6 +93,7 @@ export interface PollSummary {
   dispatched: string[];
   restarted: string[];
   errors: string[];
+  modelProbe?: "ok" | "failed";
 }
 
 export interface StatusBody {

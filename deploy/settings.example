@@ -92,6 +92,10 @@ RADOUB_MODEL=
 # to the cap.
 #RADOUB_PROBE_BASE_SECONDS=1800
 #RADOUB_PROBE_MAX_SECONDS=21600
+# With no red run waiting, the probe is one model request instead: no tools, no retries, at most
+# this many output tokens. An answer closes the outage. 0: no model probe, the outage then stays
+# open until a red run can be the probe.
+#RADOUB_PROBE_MAX_TOKENS=16
 # The most runs under investigation at once. Further red runs wait for the next poll.
 #RADOUB_MAX_IN_FLIGHT=3
 # A dispatched run with no report after this long gets a host-written error report.
