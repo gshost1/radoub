@@ -13,11 +13,13 @@ export interface JobInfo {
   conclusion: string | null;
 }
 
+const PASSED = new Set(["success", "skipped", "neutral"]);
+
 export type Eligibility = { ok: true; jobs: string[] } | { ok: false; reason: string };
 
 /** Pure: whether this run's failed jobs may be rerun. `logless` holds the ids of jobs with no log. */
 export function rerunEligibility(
-  run: Pick<RunRecord, "dryRun" | "reportOnly" | "ciRun" | "rerun">,
+  run: Pick<RunRecord, "dryRun" | "reportOnly" | "ciRun" | "rerun" | "fixShas" | "proposal">,
   jobs: JobInfo[],
   logless: ReadonlySet<number>,
   opts: { enabled: boolean; stopped: boolean },
@@ -29,13 +31,15 @@ export function rerunEligibility(
   if (run.reportOnly) return { ok: false, reason: "This run is report-only (default branch, tag, or not a branch): radoub does not rerun it." };
   if (run.ciRun) return { ok: false, reason: "This is CI on radoub's own fix: only the run radoub was started for can be rerun." };
   if (run.rerun) return { ok: false, reason: `Already rerun once (attempt ${run.rerun.attempt}${run.rerun.error ? ", refused" : ""}): at most one rerun per run attempt.` };
+  if (run.fixShas.length || run.proposal) return { ok: false, reason: "A fix was already proposed or pushed for this run: a rerun is only for a failure that is not about code." };
   const { failed } = selectFailedJobs(jobs);
   if (failed.length === 0) return { ok: false, reason: "No failed job to rerun." };
   const real = failed.filter((job) => job.conclusion !== "cancelled" && !logless.has(job.id));
   if (real.length) {
     return { ok: false, reason: `Job(s) ${real.map((j) => j.name).join(", ")} failed with a log (conclusion ${real.map((j) => j.conclusion).join(", ")}): diagnose those instead.` };
   }
-  return { ok: true, jobs: failed.map((job) => job.name) };
+  // GitHub's rerun-failed-jobs reruns every job that did not pass, cancelled ones included.
+  return { ok: true, jobs: jobs.filter((job) => !PASSED.has(job.conclusion ?? "")).map((job) => job.name) };
 }
 
 export type RerunVerdict = { kind: "wait" } | { kind: "done"; conclusion: string; url?: string };
@@ -57,18 +61,7 @@ export function ownRerun(state: { runs: Record<string, RunRecord> }, repo: strin
   return Object.values(state.runs).find((r) => r.repo === repo && r.runId === runId && r.rerun && !r.rerun.error && r.rerun.attempt === attempt);
 }
 
-/** Pure: the report line for a settled rerun. */
-export function rerunLine(rerun: RerunRecord): string {
-  const where = rerun.url ? ` (${rerun.url})` : "";
-  if (rerun.conclusion === "success") return `- Attempt ${rerun.attempt} passed${where}. Nothing in the code needed fixing.`;
-  if (rerun.conclusion === "no-result") return `- Attempt ${rerun.attempt}: no result within the deadline${where}.`;
-  return `- Attempt ${rerun.attempt} ended \`${String(rerun.conclusion).replace(/[^a-z_-]/g, "")}\`${where}. A person needs to look.`;
-}
-
-export const RERUN_LABEL: Record<string, string> = { success: "rerun-green", "no-result": "rerun-missing" };
-export function rerunLabel(conclusion: string): string {
-  return RERUN_LABEL[conclusion] ?? "rerun-red";
-}
+export { rerunLabel, rerunLine } from "./report.ts";
 
 const MAX_JOB_PAGES = 3;
 
@@ -90,8 +83,10 @@ export async function requestRerun(address: string, stopped: boolean): Promise<{
     if (job.conclusion === "cancelled") continue;
     try {
       if (!(await jobLog(run.repo, job.id)).trim()) logless.add(job.id);
-    } catch {
-      logless.add(job.id);
+    } catch (error) {
+      // Only GitHub saying there is no log counts; a log that failed to download is still a log.
+      if (/: (404|410)$/.test(String((error as Error).message))) logless.add(job.id);
+      else return { requested: false, reason: `Could not read the log of job ${job.name} (${String((error as Error).message).slice(0, 120)}): diagnose it, or suggest a rerun.` };
     }
   }
   const verdict = rerunEligibility(run, jobs, logless, { enabled: rerunCancelledEnabled(), stopped });
@@ -115,6 +110,19 @@ export async function requestRerun(address: string, stopped: boolean): Promise<{
     await gh(run.repo, "POST", `/repos/${run.repo}/actions/runs/${run.runId}/rerun-failed-jobs`, {});
   } catch (error) {
     const message = String((error as Error).message ?? error).slice(0, 300);
+    // No HTTP answer (a timeout, a dropped connection): GitHub may have started the attempt anyway.
+    // The claim stays, so that attempt is still known as radoub's own; the poll reads its result,
+    // or records no-result at the deadline.
+    if (!/ failed: \d{3}$/.test(message)) {
+      const started = await gh<{ run_attempt?: number }>(run.repo, "GET", `/repos/${run.repo}/actions/runs/${run.runId}`).then(
+        (r) => (r.run_attempt ?? 1) >= attempt,
+        () => undefined,
+      );
+      if (started !== false) {
+        console.error("rerun request: no answer; kept as requested", address, message);
+        return { requested: true, attempt, jobs: verdict.jobs };
+      }
+    }
     await updateState((s) => {
       const r = s.runs[address];
       if (r?.rerun) r.rerun.error = message;

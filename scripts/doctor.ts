@@ -204,10 +204,6 @@ export async function checkBoard(env: Env, open: (cfg: BoardConfig) => { me(): P
 }
 
 /**
- * Checks the optional macOS guests: the settings, the key files, and that the service account can
- * read the VM (one REST get). Never starts the VM and never connects to it.
- */
-/**
  * Whether each installation of the App has actions:write, which RADOUB_RERUN_CANCELLED=1 needs to
  * rerun failed jobs. Reads the permissions GitHub lists per installation; writes nothing.
  */
@@ -235,6 +231,10 @@ export function checkRerunPermission(env: Env, installations: { account?: { logi
   return { level: "PASS", detail: "rerun of cancelled jobs off (RADOUB_RERUN_CANCELLED=1 would need actions:write, not granted)" };
 }
 
+/**
+ * Checks the optional macOS guests: the settings, the key files, and that the service account can
+ * read the VM (one REST get). Never starts the VM and never connects to it.
+ */
 export async function checkXnu(env: Env, vmFor: (cfg: XnuConfig) => Vm = (cfg) => computeVm(cfg)): Promise<Check> {
   let cfg;
   try {

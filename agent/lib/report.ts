@@ -1,6 +1,6 @@
 // Builds report issue text. Pure, so it is unit-tested.
 import { github } from "./config.ts";
-import type { RunRecord } from "./state.ts";
+import type { RerunRecord, RunRecord } from "./state.ts";
 
 export const VERIFICATION = {
   "verified-locally": "Verified: the real failing test failed before the fix and passes after it, in a Linux container.",
@@ -38,7 +38,7 @@ export function isPartial(run: Pick<RunRecord, "fixShas" | "dryPatch">, failing:
 
 /** Issue labels for a run report. A live run that pushed nothing is always labeled `no-fix`. */
 export function reportLabels(
-  run: Pick<RunRecord, "dryRun" | "fixShas"> & Partial<Pick<RunRecord, "dryPatch">>,
+  run: Pick<RunRecord, "dryRun" | "fixShas"> & Partial<Pick<RunRecord, "dryPatch" | "rerun">>,
   verification: Verification,
   flake?: boolean,
   failing?: FailingTest[],
@@ -49,6 +49,7 @@ export function reportLabels(
     effective,
     ...(flake && run.fixShas.length === 0 ? ["flake"] : []),
     ...(isPartial(run, failing) ? ["partial"] : []),
+    ...(run.rerun?.conclusion && !run.rerun.error && !run.dryRun ? [rerunLabel(run.rerun.conclusion)] : []),
   ];
 }
 
@@ -97,7 +98,7 @@ export function reportBody(
     fixes.length ? "Pending." : "n/a",
     "",
     ...(run.rerun && !run.rerun.error && !run.dryRun
-      ? [RERUN_HEADING, `radoub reran the failed jobs (${run.rerun.jobs.map((j) => `\`${j.replace(/`/g, "'")}\``).join(", ")}) as attempt ${run.rerun.attempt}.`, "Pending.", ""]
+      ? [RERUN_HEADING, rerunIntro(run.rerun), run.rerun.conclusion ? rerunLine(run.rerun) : "Pending.", ""]
       : []),
     `<!-- radoub run=${run.address} -->`,
   ]
@@ -106,6 +107,23 @@ export function reportBody(
 }
 
 export const RERUN_HEADING = "## Rerun";
+
+function rerunIntro(rerun: RerunRecord): string {
+  return `radoub reran the failed jobs (${rerun.jobs.map((j) => `\`${j.replace(/`/g, "'")}\``).join(", ")}) as attempt ${rerun.attempt}.`;
+}
+
+/** The report line for a settled rerun. */
+export function rerunLine(rerun: RerunRecord): string {
+  const where = rerun.url ? ` (${rerun.url})` : "";
+  if (rerun.conclusion === "success") return `- Attempt ${rerun.attempt} passed${where}. Nothing in the code needed fixing.`;
+  if (rerun.conclusion === "no-result") return `- Attempt ${rerun.attempt}: no result within the deadline${where}.`;
+  return `- Attempt ${rerun.attempt} ended \`${String(rerun.conclusion).replace(/[^a-z_-]/g, "")}\`${where}. A person needs to look.`;
+}
+
+/** A settled rerun's report label. */
+export function rerunLabel(conclusion: string): "rerun-green" | "rerun-red" | "rerun-missing" {
+  return conclusion === "success" ? "rerun-green" : conclusion === "no-result" ? "rerun-missing" : "rerun-red";
+}
 
 /** Adds `line` to the report's rerun section, replacing "Pending.". */
 export function rerunSection(body: string, line: string): string {
@@ -120,7 +138,11 @@ export function ciSection(body: string, line: string): string {
 function sectionLine(body: string, heading: string, line: string): string {
   const marker = `${heading}\n`;
   const at = body.indexOf(marker);
-  if (at === -1) return `${body}\n\n${marker}${line}`;
+  if (at === -1) {
+    // Before the run marker, which stays the body's last line.
+    const end = body.lastIndexOf("\n\n<!-- radoub run=");
+    return end === -1 ? `${body}\n\n${marker}${line}` : `${body.slice(0, end)}\n\n${marker}${line}${body.slice(end)}`;
+  }
   const rest = body.slice(at + marker.length);
   const end = rest.indexOf("\n\n");
   const current = end === -1 ? rest : rest.slice(0, end);

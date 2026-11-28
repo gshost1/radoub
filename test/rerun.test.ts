@@ -11,7 +11,7 @@ process.env.RADOUB_GITHUB_URL = "https://github.com";
 const { rerunCancelledEnabled } = await import("../agent/lib/config.ts");
 const { consider } = await import("../agent/lib/intake.ts");
 const { ledgerLine } = await import("../agent/lib/ledger.ts");
-const { reportBody, rerunSection, ciSection } = await import("../agent/lib/report.ts");
+const { reportBody, reportLabels, rerunSection, ciSection } = await import("../agent/lib/report.ts");
 const { ownRerun, rerunEligibility, rerunLabel, rerunLine, rerunVerdict } = await import("../agent/lib/rerun.ts");
 const { checkRerunPermission } = await import("../scripts/doctor.ts");
 import type { RunRecord, State } from "../agent/lib/state.ts";
@@ -48,7 +48,7 @@ test("only cancelled or log-less failed jobs may be rerun", () => {
   assert.equal(mixed.ok, false);
   assert.match(!mixed.ok ? mixed.reason : "", /lint/);
   // The same failed job with no log (a lost runner) may be rerun.
-  assert.deepEqual(rerunEligibility(run(), [cancelled, failed], new Set([2]), on), { ok: true, jobs: ["lint"] });
+  assert.deepEqual(rerunEligibility(run(), [cancelled, failed], new Set([2]), on), { ok: true, jobs: ["macos-test", "lint"] });
   assert.equal(rerunEligibility(run(), [passed], new Set(), on).ok, false, "nothing failed");
 });
 
@@ -146,4 +146,27 @@ test("doctor: says whether each installation has actions:write, and writes nothi
   assert.equal(checkRerunPermission({ RADOUB_RERUN_CANCELLED: "1" }, write).level, "PASS");
   assert.equal(checkRerunPermission({ RADOUB_RERUN_CANCELLED: "1" }, []).level, "FAIL");
   assert.equal(checkRerunPermission({ RADOUB_RERUN_CANCELLED: "maybe" }, write).level, "FAIL");
+});
+
+test("never after a fix was proposed or pushed, and the job list names every job GitHub reruns", () => {
+  const pushed = rerunEligibility(run({ fixShas: ["b".repeat(40)] }), [cancelled], new Set(), on);
+  assert.match(!pushed.ok ? pushed.reason : "", /fix was already/);
+  // A lost-runner failure next to a cancelled job: GitHub reruns both, so both are named.
+  assert.deepEqual(rerunEligibility(run(), [failed, cancelled, passed], new Set([2]), on), { ok: true, jobs: ["lint", "macos-test"] });
+});
+
+test("a report rewritten after the rerun settled keeps its result and label", () => {
+  const r = run({ rerun: { at: "x", attempt: 2, jobs: ["t"], conclusion: "success", reported: true } });
+  const body = reportBody(r, { diagnosis: "The runner was lost; no code error.", verification: "no-fix" });
+  assert.match(body, /## Rerun\n[^\n]+\n- Attempt 2 passed/);
+  assert.doesNotMatch(body, /Pending\./);
+  assert.ok(reportLabels(r, "no-fix").includes("rerun-green"));
+  assert.ok(!reportLabels(run({ rerun: { at: "x", attempt: 2, jobs: ["t"] } }), "no-fix").some((l) => l.startsWith("rerun-")));
+});
+
+test("a rerun line for a report with no rerun section goes before the run marker", () => {
+  const body = reportBody(run(), { diagnosis: "x".repeat(20), verification: "no-fix" });
+  const after = rerunSection(body, "- Attempt 2 passed.");
+  assert.ok(after.endsWith("<!-- radoub run=acme/widgets#42.1 -->"));
+  assert.match(after, /## Rerun\n- Attempt 2 passed\.\n\n<!-- radoub run=/);
 });
