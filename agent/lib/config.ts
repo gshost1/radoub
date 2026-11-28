@@ -129,6 +129,18 @@ export function probeTiming(env: Env = process.env): { baseMs: number; maxMs: nu
   return { baseMs, maxMs: Math.max(baseMs, int(env, "RADOUB_PROBE_MAX_SECONDS", 21_600, 1, 7 * 86_400) * 1000) };
 }
 
+/**
+ * Whether radoub may rerun the failed jobs of a run that has only cancelled jobs or jobs with no
+ * log (a lost runner). Off unless RADOUB_RERUN_CANCELLED=1: it needs the GitHub App permission
+ * actions:write, which a read-only install does not have (`npm run doctor` says which it has).
+ */
+export function rerunCancelledEnabled(env: Env = process.env): boolean {
+  const raw = env.RADOUB_RERUN_CANCELLED?.trim();
+  if (!raw || raw === "0") return false;
+  if (raw === "1") return true;
+  throw new Error("RADOUB_RERUN_CANCELLED must be 0 or 1.");
+}
+
 export function poll(env: Env = process.env): PollConfig {
   return {
     lookbackMs: int(env, "RADOUB_LOOKBACK_MINUTES", 120, 5, 7 * 24 * 60) * 60_000,

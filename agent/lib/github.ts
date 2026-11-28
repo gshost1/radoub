@@ -73,7 +73,9 @@ export async function raw<T>(method: string, path: string, bearer: string, body?
     throw new Error(`GitHub ${method} ${path} failed: ${res.status}`);
   }
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  // Some writes (a rerun request) answer 201 with an empty body.
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 /** REST call scoped to one repository's installation token. */

@@ -2,7 +2,7 @@
 // One issue per run: a later report for the same run replaces the earlier one.
 import { github, reportRepo } from "./config.ts";
 import { gh } from "./github.ts";
-import { ciSection, OUTAGE_MARKER } from "./report.ts";
+import { ciSection, OUTAGE_MARKER, rerunSection } from "./report.ts";
 import { getRun, saveDryRunFile, updateState, type RunRecord } from "./state.ts";
 
 export interface IssueContent {
@@ -76,6 +76,25 @@ export function addCiLine(
     const labels = issue.labels.map((l) => l.name).filter((n) => !(CI_LABELS as readonly string[]).includes(n));
     labels.push(label);
     const body = (issue.body ?? "").includes(line) ? (issue.body ?? "") : ciSection(issue.body ?? "", line);
+    await gh(repo, "PATCH", path, { body, labels, ...(close ? { state: "closed", state_reason: "completed" } : {}) });
+    return `${github().webUrl}/${repo}/issues/${run.issueNumber}`;
+  });
+}
+
+/** The labels a settled rerun gives its report. */
+export const RERUN_LABELS = ["rerun-green", "rerun-red", "rerun-missing"] as const;
+
+/** Writes a settled rerun's line on the report and sets its label; a green rerun closes the issue. */
+export function addRerunLine(address: string, line: string, label: (typeof RERUN_LABELS)[number], close: boolean): Promise<string> {
+  return locked(address, async () => {
+    const run = getRun(address);
+    if (!run.issueNumber) throw new Error("No report issue yet.");
+    const repo = reportRepo();
+    const path = `/repos/${repo}/issues/${run.issueNumber}`;
+    const issue = await gh<{ body: string | null; labels: { name: string }[] }>(repo, "GET", path);
+    const labels = issue.labels.map((l) => l.name).filter((n) => !(RERUN_LABELS as readonly string[]).includes(n));
+    labels.push(label);
+    const body = (issue.body ?? "").includes(line) ? (issue.body ?? "") : rerunSection(issue.body ?? "", line);
     await gh(repo, "PATCH", path, { body, labels, ...(close ? { state: "closed", state_reason: "completed" } : {}) });
     return `${github().webUrl}/${repo}/issues/${run.issueNumber}`;
   });

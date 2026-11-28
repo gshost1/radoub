@@ -96,20 +96,35 @@ export function reportBody(
     "## CI on the fix",
     fixes.length ? "Pending." : "n/a",
     "",
+    ...(run.rerun && !run.rerun.error && !run.dryRun
+      ? [RERUN_HEADING, `radoub reran the failed jobs (${run.rerun.jobs.map((j) => `\`${j.replace(/`/g, "'")}\``).join(", ")}) as attempt ${run.rerun.attempt}.`, "Pending.", ""]
+      : []),
     `<!-- radoub run=${run.address} -->`,
   ]
     .filter((line, index, all) => !(line === "" && all[index - 1] === ""))
     .join("\n");
 }
 
+export const RERUN_HEADING = "## Rerun";
+
+/** Adds `line` to the report's rerun section, replacing "Pending.". */
+export function rerunSection(body: string, line: string): string {
+  return sectionLine(body, RERUN_HEADING, line);
+}
+
 export function ciSection(body: string, line: string): string {
-  const marker = "## CI on the fix\n";
+  return sectionLine(body, "## CI on the fix", line);
+}
+
+/** Adds `line` to the paragraph under `heading`, or to its last line "Pending." in place. */
+function sectionLine(body: string, heading: string, line: string): string {
+  const marker = `${heading}\n`;
   const at = body.indexOf(marker);
   if (at === -1) return `${body}\n\n${marker}${line}`;
   const rest = body.slice(at + marker.length);
   const end = rest.indexOf("\n\n");
   const current = end === -1 ? rest : rest.slice(0, end);
-  const replaced = current === "Pending." ? line : `${current}\n${line}`;
+  const replaced = current === "Pending." ? line : current.endsWith("\nPending.") ? `${current.slice(0, -"Pending.".length)}${line}` : `${current}\n${line}`;
   return body.slice(0, at + marker.length) + replaced + (end === -1 ? "" : rest.slice(end));
 }
 

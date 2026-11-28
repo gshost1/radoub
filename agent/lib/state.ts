@@ -9,6 +9,21 @@ import type { History } from "./history.ts";
 import type { Outcome } from "./ledger.ts";
 import type { Failure, Health, Outage } from "./outage.ts";
 
+export interface RerunRecord {
+  at: string;
+  /** The attempt the rerun started. */
+  attempt: number;
+  /** The failed jobs that were rerun, by name. */
+  jobs: string[];
+  /** The request was refused (no permission, or GitHub said no). Not tried again. */
+  error?: string;
+  /** GitHub's conclusion of the rerun attempt, or `no-result` past the deadline. */
+  conclusion?: string;
+  settledAt?: string;
+  url?: string;
+  reported?: boolean;
+}
+
 export interface RunRecord {
   address: string;
   repo: string;
@@ -38,6 +53,12 @@ export interface RunRecord {
   lastPushAt?: string;
   /** The latest fix's CI result never arrived. Written by the host; `reported` once on the report and in the ledger. */
   ciMissing?: { sha: string; at: string; message: string; reported?: boolean };
+  /**
+   * radoub reran the failed jobs (only cancelled or log-less jobs; see lib/rerun.ts), at most once
+   * per run attempt. `attempt` is the new attempt GitHub started. `conclusion` comes from GitHub,
+   * read by the host; `reported` once it is on the report and in the ledger.
+   */
+  rerun?: RerunRecord;
   /** Set when a fix commit's own CI failed: the run whose logs to read next. */
   ciRun?: { runId: number; attempt: number };
   /** Evaluation run: push_fix and write_report save files under dryRunDir() instead. */

@@ -5,10 +5,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { probeTiming, stateDir } from "./config.ts";
-import { appendLedger, ledgerLine } from "./ledger.ts";
+import { appendLedger, deriveOutcome, ledgerLine } from "./ledger.ts";
 import { classify, DEFAULT_TIMING, probeDelayMs, recordCompletedTurn, recordFailure, type Failure, type Outage, type ProbeTiming } from "./outage.ts";
 import { agentErrorReport, heldReport, outageReport, quoteUpstream } from "./report.ts";
-import { addCiLine, upsertOutageAlert, upsertRunReport } from "./reports.ts";
+import { addCiLine, addRerunLine, upsertOutageAlert, upsertRunReport, type RERUN_LABELS } from "./reports.ts";
+import { rerunLabel, rerunLine } from "./rerun.ts";
 import { notifyOutage, notifyRun } from "./notify.ts";
 import { findRunBySession, loadState, updateState, type RunRecord, type State } from "./state.ts";
 
@@ -224,6 +225,26 @@ async function flushOnce(): Promise<void> {
     });
     console.error("CI-missing noted", run.address, missing.sha.slice(0, 7));
     notifyRun(run.address, { kind: "ci-missing", sha: missing.sha, message: missing.message });
+  }
+
+  // A rerun radoub started has its result: on the report (once the model wrote it) and in the ledger.
+  for (const run of Object.values(state.runs)) {
+    const rerun = run.rerun;
+    if (!rerun?.conclusion || rerun.reported || rerun.error || run.dryRun || !run.reported || !run.issueNumber) continue;
+    try {
+      await addRerunLine(run.address, rerunLine(rerun), rerunLabel(rerun.conclusion) as (typeof RERUN_LABELS)[number], rerun.conclusion === "success");
+    } catch (error) {
+      console.error("rerun result note failed; will retry", run.address, error);
+      continue;
+    }
+    await updateState((s) => {
+      const r = s.runs[run.address];
+      if (!r?.rerun || r.rerun.attempt !== rerun.attempt || r.rerun.reported) return;
+      r.rerun.reported = true;
+      const outcome = r.outcome ?? deriveOutcome(r) ?? "no-fix";
+      appendLedger(ledgerLine(r, outcome, new Date()));
+    });
+    console.error("rerun result noted", run.address, `attempt ${rerun.attempt}`, rerun.conclusion);
   }
 
   for (const run of Object.values(state.runs)) {

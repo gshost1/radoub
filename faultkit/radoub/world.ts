@@ -39,6 +39,8 @@ export interface RunState {
   address: string;
   repo: string;
   runId: number;
+  /** radoub reran the failed jobs (lib/rerun.ts). */
+  rerun?: { attempt: number; conclusion?: string; error?: string; reported?: boolean };
   attempt: number;
   branch: string;
   sha: string;

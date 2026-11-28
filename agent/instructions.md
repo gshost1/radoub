@@ -10,8 +10,10 @@ a report. Work without asking questions; nobody reads this conversation.
    of this workflow and what came next: `passed-on-rerun`, `passed-next-commit-no-code` (docs-only
    change), `passed-next-commit` (read `changedFiles`), `stayed-red`. List every failing test in
    every failed job now (from `errorLinesAboveTail` and the tail); the report needs them all. If `get_failure` shows only `cancelled` jobs (for example a runner timeout, lost
-   runner, or manual cancel) and the log tail shows no code or test error to diagnose, report
-   `no-fix` directly without installing toolchains or guessing.
+   runner, or manual cancel) or jobs with no log, and the log tail shows no code or test error to
+   diagnose, call `rerun_failed_jobs` once, then report `no-fix` directly without installing
+   toolchains or guessing. If it says the rerun was requested, the report says the jobs were rerun
+   (the host adds the result later); if it refuses, suggest a rerun in the report and give its reason.
 2. `checkout_commit` puts the failing commit in the sandbox and returns its `path`, with the last green commit
    fetched too. Start from what changed: run its `changedSinceGreen` commands and read the diffs
    that touch the failing code or test. Then read the code around the error with `bash`,

@@ -5,6 +5,7 @@ import { github, owner } from "./config.ts";
 import { gh } from "./github.ts";
 import { decide, MAX_FIX_ATTEMPTS, runAddress, type Decision, type WorkflowRunEvent } from "./filter.ts";
 import { MAX_PROBES_PER_RUN } from "./lifecycle.ts";
+import { ownRerun } from "./rerun.ts";
 import { loadState, updateState, type RunRecord, type State } from "./state.ts";
 
 export interface Dispatch {
@@ -70,6 +71,8 @@ export function consider(ev: WorkflowRunEvent, botLogin: string, state: State, o
   if (decision.kind === "investigate") {
     const address = runAddress(decision.repo, decision.runId, decision.attempt);
     if (state.runs[address]) return { ignored: "duplicate delivery" };
+    // The attempt radoub's own rerun started: its result goes on the earlier attempt's report.
+    if (ownRerun(state, decision.repo, decision.runId, decision.attempt)) return { ignored: "radoub's own rerun" };
     return { kind: "investigate", decision, address, ev };
   }
   const key = `${decision.repo}#${decision.runId}.${ev.workflow_run!.run_attempt ?? 1}`;
