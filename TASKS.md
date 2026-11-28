@@ -59,14 +59,26 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [x] Approve/Deny buttons on a held fix, decided through `/ci/approve` on loopback; approver allowlist; `/radoub` status and whoami
 - [x] No Slack message starts a model turn; only `POST /eve/v1/slack` is public (Cloudflare tunnel, path-restricted)
 - [x] Unit tests, doctor check, fault-kit scenario `slack-approve` (signed, unsigned, forged and outsider clicks)
-- [ ] Live: approvers and channel id set after `/radoub whoami`; first real held fix decided from Slack
+- [x] Live: approvers and channel id set after `/radoub whoami`; first real held fix decided from Slack (2026-11-27, approved, pushed, CI green)
 
 ## K. Vercel Board
 - [x] `@vercel/board` 0.56.1: one thread per run in a channel of the team's board, as "radoub", labels for state and CI
 - [x] One notifier (`notify.ts`) feeds Slack and Board the same events; a run's thread opens when it is dispatched
 - [x] Model text can't link, mention or format on the board; posts are idempotent; a failing board never reaches the run
 - [x] Unit tests against the SDK's in-memory board; doctor check (read-only)
-- [ ] Live: `RADOUB_BOARD_CHANNEL=radoub` on the General board
+- [x] Live: `RADOUB_BOARD_CHANNEL=radoub` on the General board
+
+## L. After v1 (2026-11-28)
+- [x] Cost per run in the ledger and README (PR 22)
+- [x] Flake calls with per-job flake history; partial fixes labelled (PR 23)
+- [x] Live runs graded automatically (`npm run grade:live`, PR 24)
+- [x] macOS jobs in a hosted macOS guest on the xnulinux VM, started on demand (PR 25)
+- [x] Outage probe that needs no red run (PR 26)
+- [x] Rerun of cancelled or log-less jobs, off by default (PR 27)
+- [x] Deployed main 624d130 with the macOS sandbox on (2026-11-28)
+- [ ] Turn on `RADOUB_RERUN_CANCELLED`: needs actions:write on the GitHub App (owner's call)
+- [ ] Rerun the Swift eval on main (flake rules and macOS guest together), about $2
+- [ ] Gate jobs ("all green") are still counted as failing tests in one partial-fix report
 
 ## Found
 
