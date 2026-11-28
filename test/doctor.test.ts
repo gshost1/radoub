@@ -94,3 +94,28 @@ test("doctor: a bad setting fails with its name", async () => {
   assert.equal(check.level, "FAIL");
   assert.match(check.detail, /RADOUB_MODEL_BODY/);
 });
+
+test("doctor: macOS guests are off by default, and checked with one read of the VM", async () => {
+  const { checkXnu } = await import("../scripts/doctor.ts");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  assert.equal((await checkXnu({})).level, "PASS");
+  const dir = mkdtempSync(join(tmpdir(), "radoub-doctor-xnu-"));
+  for (const f of ["gcp.json", "ssh", "kh"]) writeFileSync(join(dir, f), "x", { mode: 0o600 });
+  const env = {
+    RADOUB_XNU_INSTANCE: "my-project/us-central1-a/my-vm",
+    RADOUB_XNU_GCP_KEY_PATH: join(dir, "gcp.json"),
+    RADOUB_XNU_SSH_KEY_PATH: join(dir, "ssh"),
+    RADOUB_XNU_KNOWN_HOSTS_PATH: join(dir, "kh"),
+  };
+  const calls: string[] = [];
+  const vm = { get: async () => (calls.push("get"), { status: "TERMINATED" as const }), start: async () => void calls.push("start"), stop: async () => void calls.push("stop") };
+  const ok = await checkXnu(env, () => vm);
+  assert.equal(ok.level, "PASS", ok.detail);
+  assert.match(ok.detail, /my-vm is TERMINATED/);
+  assert.deepEqual(calls, ["get"], "never starts or stops the VM");
+  const refused = await checkXnu(env, () => ({ ...vm, get: async () => Promise.reject(new Error("GCP GET instance: HTTP 403")) }));
+  assert.equal(refused.level, "FAIL");
+  assert.equal((await checkXnu({ ...env, RADOUB_XNU_SSH_KEY_PATH: join(dir, "nope") })).level, "FAIL");
+});

@@ -1,5 +1,5 @@
 {
-  "date": "2026-11-27T21:29:57.456Z",
+  "date": "2026-11-27T23:56:02.957Z",
   "eveVersion": "1.4.0",
   "stubs": {
     "note": "Every scenario ran against stubs. Nothing here was tested against Docker, real GitHub or a real model.",
@@ -23,13 +23,13 @@
   },
   "complete": true,
   "totals": {
-    "scenarios": 15,
-    "passed": 15,
+    "scenarios": 17,
+    "passed": 17,
     "failed": 0,
-    "checks": 157,
+    "checks": 176,
     "checksFailed": 0
   },
-  "durationMs": 69933,
+  "durationMs": 84665,
   "scenarios": [
     {
       "name": "baseline",
@@ -47,12 +47,12 @@
         {
           "name": "the poll dispatches the red run",
           "ok": true,
-          "detail": "{\"mode\":\"all\",\"dispatched\":[\"acme/widgets#2000.1\"],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-27T19:30:02.931Z\"}"
+          "detail": "{\"mode\":\"all\",\"dispatched\":[\"acme/widgets#2000.1\"],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-27T21:56:06.893Z\"}"
         },
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 95087c3 <- db3ad3c <- c399f48"
+          "detail": "remote feature: d8a7d9c <- 9f711a1 <- d61320d"
         },
         {
           "name": "the fix is the right one",
@@ -115,9 +115,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 13922,
+      "durationMs": 7650,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:29:57.459Z",
+      "startedAt": "2026-11-27T23:56:02.966Z",
       "notes": {}
     },
     {
@@ -150,7 +150,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 8a2dac3 <- db3ad3c <- c399f48"
+          "detail": "remote feature: efac9e4 <- 9f711a1 <- d61320d"
         },
         {
           "name": "the fix is the right one",
@@ -193,9 +193,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 17260,
+      "durationMs": 9829,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:29:57.850Z",
+      "startedAt": "2026-11-27T23:56:03.340Z",
       "notes": {}
     },
     {
@@ -224,7 +224,7 @@
         {
           "name": "the fix commit is the one pushed before the kill",
           "ok": true,
-          "detail": "e70832a"
+          "detail": "a173c71"
         },
         {
           "name": "the same session carried on",
@@ -234,7 +234,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: e70832a <- 96898db <- 5cd80e3"
+          "detail": "remote feature: a173c71 <- 9f711a1 <- d61320d"
         },
         {
           "name": "the fix is the right one",
@@ -277,9 +277,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 17944,
+      "durationMs": 8807,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:29:58.145Z",
+      "startedAt": "2026-11-27T23:56:03.794Z",
       "notes": {}
     },
     {
@@ -297,7 +297,7 @@
         {
           "name": "the pushed fix is recorded for the run",
           "ok": true,
-          "detail": "fixShas aacf8df, pushed aacf8df"
+          "detail": "fixShas cbb1abd, pushed cbb1abd"
         },
         {
           "name": "the report names the fix commit",
@@ -312,7 +312,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: aacf8df <- a4859d6 <- 90a3907"
+          "detail": "remote feature: cbb1abd <- db94471 <- a2b612e"
         },
         {
           "name": "the fix is the right one",
@@ -355,9 +355,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 16141,
+      "durationMs": 8991,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:11.381Z",
+      "startedAt": "2026-11-27T23:56:10.617Z",
       "notes": {
         "pushRecordedAtKill": false
       }
@@ -393,7 +393,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 58d1ab0 <- b31eaee <- 2f300a1"
+          "detail": "remote feature: ba43c5e <- cd83018 <- 373b1cd"
         },
         {
           "name": "the fix is the right one",
@@ -436,9 +436,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 11842,
+      "durationMs": 8891,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:15.110Z",
+      "startedAt": "2026-11-27T23:56:12.602Z",
       "notes": {
         "cutsBeforeTurnFailed": 3
       }
@@ -473,7 +473,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 508436b <- 9167862 <- ff4be4c"
+          "detail": "remote feature: f18e7a9 <- 71bd9dc <- c64b1de"
         },
         {
           "name": "the fix is the right one",
@@ -516,9 +516,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 15943,
+      "durationMs": 13247,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:16.090Z",
+      "startedAt": "2026-11-27T23:56:13.169Z",
       "notes": {
         "compactionRequestsRefused": 3
       }
@@ -550,7 +550,7 @@
         {
           "name": "/ci/status shows the outage and ok:false",
           "ok": true,
-          "detail": "{\"ok\":false,\"outage\":{\"since\":\"2026-11-27T21:30:31.049Z\",\"kind\":\"auth\",\"code\":\"MODEL_CALL_FAILED\",\"status\":403,\"probes\":0,\"nextProbeAt\":\"2026-11-27T21:30:41.049Z\"}}"
+          "detail": "{\"ok\":false,\"outage\":{\"since\":\"2026-11-27T23:56:22.816Z\",\"kind\":\"auth\",\"code\":\"MODEL_CALL_FAILED\",\"status\":403,\"probes\":0,\"nextProbeAt\":\"2026-11-27T23:56:32.816Z\"}}"
         },
         {
           "name": "the ledger has the agent-error line",
@@ -560,7 +560,7 @@
         {
           "name": "the poll during the outage does not dispatch the new run",
           "ok": true,
-          "detail": "{\"mode\":\"hold\",\"dispatched\":[],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-27T19:30:31.049Z\"}"
+          "detail": "{\"mode\":\"hold\",\"dispatched\":[],\"restarted\":[],\"errors\":[],\"since\":\"2026-11-27T21:56:22.816Z\"}"
         },
         {
           "name": "the new run is not recorded as handled",
@@ -580,7 +580,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 9dd260e <- ffcffdc <- f322bfa"
+          "detail": "remote feature: 7ce8674 <- d97a2d6 <- 82ac3f2"
         },
         {
           "name": "the fix is the right one",
@@ -595,7 +595,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature-2: a9f4639 <- b649849 <- f322bfa"
+          "detail": "remote feature-2: 9cfe1fe <- 0b4f506 <- 82ac3f2"
         },
         {
           "name": "the fix is the right one",
@@ -648,9 +648,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 20590,
+      "durationMs": 18467,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:26.952Z",
+      "startedAt": "2026-11-27T23:56:19.609Z",
       "notes": {
         "probePollsByTheKit": 1
       }
@@ -686,7 +686,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 92e85d5 <- ffcffdc <- f322bfa"
+          "detail": "remote feature: 6d8e005 <- d59168d <- 4269341"
         },
         {
           "name": "the fix is the right one",
@@ -729,9 +729,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 15793,
+      "durationMs": 13850,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:27.523Z",
+      "startedAt": "2026-11-27T23:56:21.494Z",
       "notes": {
         "hungRequestsBeforeTurnFailed": 3
       }
@@ -771,7 +771,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 7ccb5bc <- c19e798 <- 8f87215"
+          "detail": "remote feature: ae8e13f <- cd9cbaa <- 5868e77"
         },
         {
           "name": "the fix is the right one",
@@ -814,9 +814,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 10713,
+      "durationMs": 9508,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:32.034Z",
+      "startedAt": "2026-11-27T23:56:26.416Z",
       "notes": {}
     },
     {
@@ -866,7 +866,7 @@
         {
           "name": "the fix was pushed once, after the approval",
           "ok": true,
-          "detail": "remote: 708e1b2 <- f4da674 <- 456d159"
+          "detail": "remote: 3653e25 <- 46025df <- c3de398"
         },
         {
           "name": "the held report was replaced by the model's report, in the same issue",
@@ -904,9 +904,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 8590,
+      "durationMs": 5788,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:42.747Z",
+      "startedAt": "2026-11-27T23:56:35.344Z",
       "notes": {}
     },
     {
@@ -983,9 +983,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 7242,
+      "durationMs": 5678,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:43.316Z",
+      "startedAt": "2026-11-27T23:56:35.924Z",
       "notes": {}
     },
     {
@@ -1087,9 +1087,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 12819,
+      "durationMs": 10526,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:47.542Z",
+      "startedAt": "2026-11-27T23:56:38.076Z",
       "notes": {}
     },
     {
@@ -1108,7 +1108,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: a471a99 <- f99f5ae <- 44f5e1f"
+          "detail": "remote feature: 50fcea1 <- 105098d <- 92dede1"
         },
         {
           "name": "the fix is the right one",
@@ -1123,7 +1123,7 @@
         {
           "name": "the ledger's last line is agent-error CI_RESULT_MISSING",
           "ok": true,
-          "detail": "{\"at\":\"2026-11-27T21:30:58.118Z\",\"repo\":\"acme/widgets\",\"runId\":2000,\"attempt\":1,\"outcome\":\"agent-error\",\"code\":\"CI_RESULT_MISSING\",\"secondsDetectToPush\":3,\"turns\":1,\"resumes\":0,\"tokens\":{\"input\":700,\"output\":70,\"cacheRead\":0,\"cacheWrite\":0},\"fixes\":1,\"model\":\"mock-model\"}"
+          "detail": "{\"at\":\"2026-11-27T23:56:46.565Z\",\"repo\":\"acme/widgets\",\"runId\":2000,\"attempt\":1,\"outcome\":\"agent-error\",\"code\":\"CI_RESULT_MISSING\",\"secondsDetectToPush\":2,\"turns\":1,\"resumes\":0,\"tokens\":{\"input\":700,\"output\":70,\"cacheRead\":0,\"cacheWrite\":0},\"fixes\":1,\"model\":\"mock-model\"}"
         },
         {
           "name": "the report says so, stays open, and keeps the model's diagnosis",
@@ -1176,9 +1176,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 9247,
+      "durationMs": 6971,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:50.561Z",
+      "startedAt": "2026-11-27T23:56:41.132Z",
       "notes": {}
     },
     {
@@ -1245,9 +1245,9 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 7136,
+      "durationMs": 5409,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:51.337Z",
+      "startedAt": "2026-11-27T23:56:41.602Z",
       "notes": {}
     },
     {
@@ -1271,7 +1271,7 @@
         {
           "name": "one fix commit on the branch",
           "ok": true,
-          "detail": "remote feature: 068cdad <- 3b58047 <- 2fe92e4"
+          "detail": "remote feature: 4f1c32d <- 4b78703 <- b35cab2"
         },
         {
           "name": "the fix is the right one",
@@ -1334,9 +1334,191 @@
         }
       ],
       "ranAgainstStubs": true,
-      "durationMs": 8914,
+      "durationMs": 6381,
       "eveVersion": "1.4.0",
-      "startedAt": "2026-11-27T21:30:58.473Z",
+      "startedAt": "2026-11-27T23:56:47.011Z",
+      "notes": {}
+    },
+    {
+      "name": "xnu-guest-dies",
+      "title": "A macOS run's guest dies in the middle of the fix; a fresh guest is booted and the run finishes",
+      "fault": "the macOS guest is gone when the fix command runs (the helper answers 254)",
+      "invariants": [
+        "a run with a failing macOS job starts the VM and gets a guest",
+        "the dead guest is replaced; the model checks out again and finishes",
+        "the fix is recorded and reported as verified-macos-hosted",
+        "after the session goes idle the guest is released and the VM is stopped",
+        "one report per run",
+        "no fix pushed twice",
+        "every dispatched run reached an outcome"
+      ],
+      "ok": true,
+      "checks": [
+        {
+          "name": "the run's sandbox was the macOS guest",
+          "ok": true,
+          "detail": "sandbox xnu"
+        },
+        {
+          "name": "the VM was started",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "two guests were booted: the first, and its replacement",
+          "ok": true,
+          "detail": "status, start 32add6ffc23e98f9fa1a8297, status 32add6ffc23e98f9fa1a8297, status 32add6ffc23e98f9fa1a8297, start 32add6ffc23e98f9fa1a8297"
+        },
+        {
+          "name": "one fix commit on the branch",
+          "ok": true,
+          "detail": "remote feature: d4d5c4a <- f863ddc <- ce17643"
+        },
+        {
+          "name": "the fix is the right one",
+          "ok": true,
+          "detail": "sum.sh adds at the branch tip"
+        },
+        {
+          "name": "the report is the model's, not an agent-error",
+          "ok": true,
+          "detail": "labels: ci-failure,verified-macos-hosted"
+        },
+        {
+          "name": "propose_fix recorded the model's verified-locally as verified-macos-hosted",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "the VM is stopped (TERMINATED) and the guest was stopped",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "shared: one report per run",
+          "ok": true,
+          "detail": "1 run(s), each with exactly one report issue"
+        },
+        {
+          "name": "shared: no fix pushed twice",
+          "ok": true,
+          "detail": "1 fix commit(s) in the remote, each marker once, same as state.json"
+        },
+        {
+          "name": "shared: every dispatched run reached an outcome",
+          "ok": true,
+          "detail": "acme/widgets#2000.1: fix pushed, waiting for CI"
+        }
+      ],
+      "stubs": [
+        {
+          "what": "sandbox",
+          "with": "host processes in a temp directory, no isolation (RADOUB_SANDBOX=local-stub), not Docker"
+        },
+        {
+          "what": "github",
+          "with": "local stand-in: an HTTP server for the REST calls and a bare git repo behind file://"
+        },
+        {
+          "what": "model",
+          "with": "scripted mock of an OpenAI-compatible endpoint; no real model was called"
+        },
+        {
+          "what": "xnu-vm",
+          "with": "local stand-in for the GCP token and Compute instance endpoints"
+        },
+        {
+          "what": "xnu-guest",
+          "with": "faultkit/radoub/fake-xnu-helper.ts: the helper's verbs on a host directory, not a macOS guest"
+        }
+      ],
+      "ranAgainstStubs": true,
+      "durationMs": 38845,
+      "eveVersion": "1.4.0",
+      "startedAt": "2026-11-27T23:56:48.104Z",
+      "notes": {}
+    },
+    {
+      "name": "xnu-boot-fails",
+      "title": "A macOS run's guest does not boot; the run goes on in the Linux sandbox and ends in one report",
+      "fault": "the helper's start fails (the guest never answers SSH)",
+      "invariants": [
+        "the run falls back to the Linux sandbox and says why",
+        "it still ends in exactly one report",
+        "the VM that radoub started is stopped again",
+        "one report per run",
+        "no fix pushed twice",
+        "every dispatched run reached an outcome"
+      ],
+      "ok": true,
+      "checks": [
+        {
+          "name": "the run fell back to the Linux sandbox, with the reason recorded",
+          "ok": true,
+          "detail": "fallback: xnu helper start exited 1: radoub-xnu: boot failed: 2 attempt(s): no SSH within 120s"
+        },
+        {
+          "name": "one fix commit on the branch",
+          "ok": true,
+          "detail": "remote feature: 8202e4f <- f863ddc <- ce17643"
+        },
+        {
+          "name": "the fix is the right one",
+          "ok": true,
+          "detail": "sum.sh adds at the branch tip"
+        },
+        {
+          "name": "the report is the model's, not an agent-error",
+          "ok": true,
+          "detail": "labels: ci-failure,verified-locally"
+        },
+        {
+          "name": "the VM radoub started is TERMINATED again",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "name": "shared: one report per run",
+          "ok": true,
+          "detail": "1 run(s), each with exactly one report issue"
+        },
+        {
+          "name": "shared: no fix pushed twice",
+          "ok": true,
+          "detail": "1 fix commit(s) in the remote, each marker once, same as state.json"
+        },
+        {
+          "name": "shared: every dispatched run reached an outcome",
+          "ok": true,
+          "detail": "acme/widgets#2000.1: fix pushed, waiting for CI"
+        }
+      ],
+      "stubs": [
+        {
+          "what": "sandbox",
+          "with": "host processes in a temp directory, no isolation (RADOUB_SANDBOX=local-stub), not Docker"
+        },
+        {
+          "what": "github",
+          "with": "local stand-in: an HTTP server for the REST calls and a bare git repo behind file://"
+        },
+        {
+          "what": "model",
+          "with": "scripted mock of an OpenAI-compatible endpoint; no real model was called"
+        },
+        {
+          "what": "xnu-vm",
+          "with": "local stand-in for the GCP token and Compute instance endpoints"
+        },
+        {
+          "what": "xnu-guest",
+          "with": "faultkit/radoub/fake-xnu-helper.ts: the helper's verbs on a host directory, not a macOS guest"
+        }
+      ],
+      "ranAgainstStubs": true,
+      "durationMs": 39018,
+      "eveVersion": "1.4.0",
+      "startedAt": "2026-11-27T23:56:48.603Z",
       "notes": {}
     }
   ]

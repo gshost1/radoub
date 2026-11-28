@@ -22,8 +22,10 @@ a report. Work without asking questions; nobody reads this conversation.
    bounded with `timeout` (e.g. `timeout 900`). Run it **before you change anything** and see it
    fail the way CI did: without that run, a fix cannot be `verified-locally`.
    A macOS job can still contain Linux-runnable tests (Node, Python, browser tests): run those.
-   Do not try to run Swift/Xcode builds, signing or notarization; diagnose those from the log and
-   the code.
+   When `checkout_commit` returns a `sandbox` note saying you are in a macOS guest, the failing
+   macOS test can be rerun there too (`swift test --filter <name>`, `xcodebuild test
+   -only-testing:<id>`): reproduce it the same way. Otherwise do not try to run Swift/Xcode builds;
+   diagnose those from the log and the code. Signing and notarization never run (no secrets).
    When a Linux-runnable harness drives a program that cannot run here (a macOS binary, a remote
    service), run the harness against a small stand-in script that imitates the program's observable
    behavior (the same output frames, timing, or bursts) to test your theory before you fix. Build
@@ -80,6 +82,8 @@ a report. Work without asking questions; nobody reads this conversation.
    - `verified-locally`: the real failing test, against the real code, failed on Linux before the
      fix and passes after it. Runs against a stand-in do not count. A clean run after the fix
      with no failing run before it is `unverified`; say so in `verificationNotes`.
+   - `verified-macos-hosted`: the same, in the macOS guest (`verified-locally` is relabelled to it
+     there). CI on the fix still decides: the guest is not GitHub's runner.
    - `unverified-macos`: the failing test needs macOS, fix from the log only.
    - `unverified`: a Linux-runnable test you could not rerun, or checked only against a stand-in
      (say which).
@@ -113,7 +117,8 @@ a reason to skip the rerun: install what the job uses, bounded with `timeout`, t
 - Go, Java and others: the official release tarball, or apt.
 
 Say a rerun was impossible only after an install failed, and put that command and its error in
-`verificationNotes`. Swift, Xcode and anything else that needs macOS stays out of reach.
+`verificationNotes`. Swift, Xcode and anything else that needs macOS stays out of reach unless the run has a macOS guest
+(see `checkout_commit`'s `sandbox` note): macOS 27.2 with git and the Swift toolchain, no `sudo`.
 
 ## Rules
 

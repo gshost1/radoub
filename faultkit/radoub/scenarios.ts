@@ -2,11 +2,15 @@
 // its own invariant and then the three shared ones.
 //
 // ALL OF THESE RUN AGAINST STUBS: no Docker, no real GitHub, no real model. See STUBS in world.ts.
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { textOf, type ModelRequest, type Reply } from "../mock-model.ts";
 import type { Scenario, ScenarioContext } from "../scenario.ts";
+import { SAMPLE_FIX_COMMAND } from "./fake-github.ts";
+import { startFakeGcp, type FakeGcp } from "./fake-gcp.ts";
 import { startFakeSlack } from "./fake-slack.ts";
 import { addressIn, checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, STUBS, waitForReport, type World } from "./world.ts";
 
@@ -18,7 +22,7 @@ function scenario(spec: Omit<Scenario, "stubs" | "invariants"> & { asserts: stri
 }
 
 /** The checks for a run that ended the good way: one fix commit that makes the test pass, one model report. */
-function checkFixedOnce(ctx: ScenarioContext, world: World, address: string, branch = world.gh.branch): void {
+function checkFixedOnce(ctx: ScenarioContext, world: World, address: string, branch = world.gh.branch, label = "verified-locally"): void {
   const run = world.run(address);
   const log = world.gh.remoteLog(branch);
   ctx.check("one fix commit on the branch", run?.fixShas.length === 1 && log[0]?.startsWith(run.fixShas[0]!) === true && log.length === 3, `remote ${branch}: ${log.map((l) => l.slice(0, 7)).join(" <- ")}`);
@@ -26,7 +30,7 @@ function checkFixedOnce(ctx: ScenarioContext, world: World, address: string, bra
   const reports = world.reportsFor(address);
   ctx.check(
     "the report is the model's, not an agent-error",
-    reports.length === 1 && reports[0]!.labels.includes("verified-locally") && !reports[0]!.labels.includes("agent-error"),
+    reports.length === 1 && reports[0]!.labels.includes(label) && !reports[0]!.labels.includes("agent-error"),
     `labels: ${reports.map((r) => r.labels.join(",")).join(" | ")}`,
   );
 }
@@ -658,6 +662,116 @@ const tagPushReportOnly = scenario({
   },
 });
 
+
+// --- macOS guests (lib/sandbox-xnu.ts) against a GCP stand-in and the helper stand-in ---
+
+const FAKE_XNU_HELPER = join(dirname(fileURLToPath(import.meta.url)), "fake-xnu-helper.ts");
+const XNU_STUBS: Scenario["stubs"] = [
+  { what: "xnu-vm", with: "local stand-in for the GCP token and Compute instance endpoints" },
+  { what: "xnu-guest", with: "faultkit/radoub/fake-xnu-helper.ts: the helper's verbs on a host directory, not a macOS guest" },
+];
+
+/** A world whose runs on macOS get a (stand-in) macOS guest. */
+async function xnuWorld(ctx: ScenarioContext, name: string): Promise<{ world: World; gcp: FakeGcp; helperDir: string }> {
+  const base = mkdtempSync(join(tmpdir(), `radoub-faultkit-${name}-xnu-`));
+  ctx.onCleanup(() => rmSync(base, { recursive: true, force: true }));
+  const gcp = await startFakeGcp(base);
+  ctx.onCleanup(() => gcp.close());
+  const helperDir = join(base, "helper");
+  const world = await createWorld(ctx, name, {
+    env: {
+      RADOUB_XNU_INSTANCE: gcp.instance,
+      RADOUB_XNU_GCP_KEY_PATH: gcp.keyPath,
+      RADOUB_XNU_COMPUTE_URL: gcp.computeUrl,
+      RADOUB_XNU_TOKEN_URL: gcp.tokenUrl,
+      RADOUB_XNU_HELPER: `${process.execPath} --experimental-strip-types --no-warnings ${FAKE_XNU_HELPER} ${helperDir}`,
+      RADOUB_XNU_IDLE_MINUTES: "0",
+      RADOUB_SANDBOX_IDLE_SECONDS: "2",
+    },
+  });
+  return { world, gcp, helperDir };
+}
+
+function helperCalls(dir: string): string[] {
+  const path = join(dir, "calls.log");
+  return existsSync(path) ? readFileSync(path, "utf8").trim().split("\n") : [];
+}
+
+/** The fixer, reporting a rerun in the guest as verified-macos-hosted. */
+function hostedFixer(request: ModelRequest): Reply {
+  const reply = fixer(request);
+  const call = reply.toolCalls?.[0];
+  if (call?.name === "write_report") return { toolCalls: [{ name: "write_report", args: { ...(call.args as object), verification: "verified-macos-hosted" } }] };
+  return reply;
+}
+
+const xnuGuestDies = scenario({
+  name: "xnu-guest-dies",
+  title: "A macOS run's guest dies in the middle of the fix; a fresh guest is booted and the run finishes",
+  fault: "the macOS guest is gone when the fix command runs (the helper answers 254)",
+  moreStubs: XNU_STUBS,
+  asserts: [
+    "a run with a failing macOS job starts the VM and gets a guest",
+    "the dead guest is replaced; the model checks out again and finishes",
+    "the fix is recorded and reported as verified-macos-hosted",
+    "after the session goes idle the guest is released and the VM is stopped",
+  ],
+  async run(ctx) {
+    const { world, gcp, helperDir } = await xnuWorld(ctx, "xnu-guest-dies");
+    mkdirSync(helperDir, { recursive: true });
+    writeFileSync(join(helperDir, "die-on"), "sed -i");
+    world.model.setScript((request) => {
+      const messages = request.body.messages ?? [];
+      const address = addressIn(request);
+      const goneAt = messages.findLastIndex((m) => m.role === "tool" && textOf(m).includes("the guest is gone"));
+      if (address && goneAt >= 0 && !isCompactionRequest(request)) {
+        const after = messages.slice(goneAt + 1);
+        const called = (name: string) => after.some((m) => (m.tool_calls ?? []).some((c) => c.function.name === name));
+        if (!called("checkout_commit")) return { toolCalls: [{ name: "checkout_commit", args: { run: address } }] };
+        if (!called("bash")) return { toolCalls: [{ name: "bash", args: { command: `cd repo && ${SAMPLE_FIX_COMMAND}` } }] };
+      }
+      return hostedFixer(request);
+    });
+    const address = world.address(world.gh.addFailedRun({ runner: "macos-15" }));
+    await world.poll();
+    await waitForReport(world, address);
+    const run = world.run(address) as ReturnType<World["run"]> & { sandbox?: string };
+    const calls = helperCalls(helperDir);
+    ctx.check("the run's sandbox was the macOS guest", run?.sandbox === "xnu", `sandbox ${run?.sandbox}`);
+    ctx.check("the VM was started", gcp.calls.includes("POST /compute/v1/projects/fake-project/zones/us-central1-a/instances/fake-vm/start"));
+    ctx.check("two guests were booted: the first, and its replacement", calls.filter((c) => c.startsWith("start ")).length === 2, calls.filter((c) => !c.startsWith("exec") && !c.startsWith("put") && !c.startsWith("get")).join(", "));
+    checkFixedOnce(ctx, world, address, world.gh.branch, "verified-macos-hosted");
+    // The model said verified-locally; the host records where the rerun happened.
+    const relabelled = world.model.requests.some((r) => (r.body.messages ?? []).some((m) => m.role === "tool" && /"verification":\s*"verified-macos-hosted"/.test(textOf(m))));
+    ctx.check("propose_fix recorded the model's verified-locally as verified-macos-hosted", relabelled);
+    await world.waitFor("the guest to be released and the VM stopped", () => gcp.status() === "TERMINATED" && helperCalls(helperDir).some((c) => c.startsWith("stop ")), 120_000);
+    ctx.check("the VM is stopped (TERMINATED) and the guest was stopped", gcp.status() === "TERMINATED");
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+const xnuBootFails = scenario({
+  name: "xnu-boot-fails",
+  title: "A macOS run's guest does not boot; the run goes on in the Linux sandbox and ends in one report",
+  fault: "the helper's start fails (the guest never answers SSH)",
+  moreStubs: XNU_STUBS,
+  asserts: ["the run falls back to the Linux sandbox and says why", "it still ends in exactly one report", "the VM that radoub started is stopped again"],
+  async run(ctx) {
+    const { world, gcp, helperDir } = await xnuWorld(ctx, "xnu-boot-fails");
+    mkdirSync(helperDir, { recursive: true });
+    writeFileSync(join(helperDir, "fail-start"), "");
+    const address = world.address(world.gh.addFailedRun({ runner: "macos-15" }));
+    await world.poll();
+    await waitForReport(world, address);
+    const run = world.run(address) as ReturnType<World["run"]> & { sandbox?: string; sandboxFallback?: string };
+    ctx.check("the run fell back to the Linux sandbox, with the reason recorded", run?.sandbox === undefined && /boot failed/.test(run?.sandboxFallback ?? ""), `fallback: ${run?.sandboxFallback}`);
+    checkFixedOnce(ctx, world, address);
+    await world.waitFor("the VM to be stopped", () => gcp.status() === "TERMINATED" && gcp.calls.some((c) => c.endsWith("/stop")), 120_000);
+    ctx.check("the VM radoub started is TERMINATED again", gcp.status() === "TERMINATED");
+    checkSharedInvariants(ctx, world);
+  },
+});
+
 export const scenarios: Scenario[] = [
   baseline,
   kill9MidModelCall,
@@ -674,4 +788,6 @@ export const scenarios: Scenario[] = [
   ciResultMissing,
   tagPushReportOnly,
   parallelProposePush,
+  xnuGuestDies,
+  xnuBootFails,
 ];

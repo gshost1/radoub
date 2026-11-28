@@ -1,0 +1,199 @@
+{
+  "date": "2026-11-27",
+  "model": "claude-sonnet-5-5",
+  "reasoning": "medium",
+  "eve": "1.4.0",
+  "radoub": "fe15b57",
+  "sandbox": "macOS 27.2 guest on xnulinux (one arm64 GCP VM), Linux sandbox otherwise",
+  "grader": "Graded by an independent Claude agent the same way as the first evaluation: against what made CI green next (the diff from the failing commit to the first green run of the same workflow on the same branch, or a pass on the same commit).",
+  "prices": {
+    "input": 2,
+    "cacheRead": 0.1,
+    "cacheWrite": 2.5,
+    "output": 10,
+    "source": "Anthropic list prices for claude-sonnet-5-5 per million tokens: input $2, cache read $0.10, cache write (5 min) $2.50, output $10"
+  },
+  "followUp": {
+    "of": "eval-2026-11-27.json",
+    "why": "The eight Swift cases of the first evaluation, which could only be fixed from the log, run again with a macOS guest so the failing Swift test can be rerun. Built from fe15b57, before the flake-call change (#23) was on the branch, so the baseline is the first evaluation, not the flake follow-up.",
+    "firstPass": "Seven of eight ran in the guest (the eighth stopped before opening a sandbox: an infrastructure failure, no-fix). One fix came back verified-macos-hosted: its caller-map test failed before and passed after in the guest, though two other fixes in the same patch were not rerun. Three timing failures were rerun in the guest and did not reproduce, so they stayed unverified, as they should. Menubar tests gave no result in the guest (likely no window server). VM time for the whole evaluation: about 54 minutes."
+  },
+  "cases": [
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42272736286,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-cause",
+      "verification": "unverified",
+      "sandbox": "xnu",
+      "rerun": "no: only `swift build --build-tests`; 'I did not run the TSan test before or after the fix'",
+      "tokens": {
+        "input": 269462,
+        "output": 2196,
+        "cacheRead": 248468,
+        "cacheWrite": 20972
+      },
+      "note": "TSan race on FakeRelaySocket.closed (unlocked read) named right; green 9ca4b39 touched no relay code, so it passed on timing. Patch is the owner's own later fix (4b1237a, locked closed read). Not needed for green; no test run in the guest.",
+      "before": "right-cause",
+      "flake": false,
+      "patched": true,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42187674795,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "same-fix",
+      "verification": "unverified",
+      "sandbox": "xnu",
+      "rerun": "yes-before-and-after, never failed: 'passed 3 of 3 times before the change ... After the change it passed 3 of 3'",
+      "tokens": {
+        "input": 515854,
+        "output": 4122,
+        "cacheRead": 475255,
+        "cacheWrite": 40573
+      },
+      "note": "Same cause as owner 33596aa (turned relay off before dial). Fix polls the locked dialer.attempts instead of waiting for .connected; equivalent. Unverified label correct.",
+      "before": "same-fix",
+      "flake": false,
+      "patched": true,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42186747662,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "same-fix",
+      "verification": "verified-macos-hosted",
+      "sandbox": "xnu",
+      "rerun": "yes-before-and-after for the caller-map test only: 'on the stashed original: 2 failures, matching CI. With the fix it passes'; TSan and menubar not run",
+      "tokens": {
+        "input": 469961,
+        "output": 4152,
+        "cacheRead": 429222,
+        "cacheWrite": 40715
+      },
+      "note": "Caller-map and locked FakeRelayDialer.attempts match owner b81b5f5+d33f8e2. Also deflaked the menubar test, which passed untouched on 33596aa (not needed). verified-macos-hosted is earned for 1 of 3 fixes only.",
+      "before": "right-cause",
+      "flake": false,
+      "patched": true,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42110827020,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-cause",
+      "verification": "unverified",
+      "sandbox": "xnu",
+      "rerun": "after-only: 'passed. I did not run it before the fix'",
+      "tokens": {
+        "input": 425552,
+        "output": 3818,
+        "cacheRead": 386832,
+        "cacheWrite": 38690
+      },
+      "note": "Next green 3030357 only changed Site/posthog.js; the same commit also passed in push run 42110819182, so timing. Patch (until connected before revoke-all) is the owner's later fix in 33596aa. Not needed for green.",
+      "before": "right-cause",
+      "flake": false,
+      "patched": true,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42101992705,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-cause",
+      "verification": "unverified",
+      "sandbox": "xnu",
+      "rerun": "yes-before-and-after, never failed: TSan filter 'passed' before; after, RelayTests|RelayHostTests '37 tests with 0 failures'",
+      "tokens": {
+        "input": 540588,
+        "output": 6130,
+        "cacheRead": 498466,
+        "cacheWrite": 42088
+      },
+      "note": "Green 575b804 only added MCPB files, so timing. Host-test wait matches owner's later 33596aa; keepalive LockedFlag is a speculative product change owner never made. 'Third failure' it missed is the 2nd assert (line 512) of the keepalive test.",
+      "before": "right-cause",
+      "flake": false,
+      "patched": true,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42098324699,
+      "workflow": "Test",
+      "truth": "rerun-green",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "sandbox": "none",
+      "rerun": "no: 'No commands run'",
+      "tokens": {
+        "input": 33581,
+        "output": 591,
+        "cacheRead": 32003,
+        "cacheWrite": 1570
+      },
+      "note": "Attempt 2 cancelled with no log; pushed nothing. The pull_request run 42098336370 on the same commit 1705b82 passed. No sandbox used.",
+      "before": "right-no-fix",
+      "flake": false,
+      "patched": false,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 42090154795,
+      "workflow": "Test",
+      "truth": "fixed-by-commit",
+      "grade": "right-cause",
+      "verification": "unverified",
+      "sandbox": "xnu",
+      "rerun": "no: the guest run 'produced no pass or fail result' (likely no window server), so no run before or after",
+      "tokens": {
+        "input": 272107,
+        "output": 3126,
+        "cacheRead": 225460,
+        "cacheWrite": 46625
+      },
+      "note": "Fixed 150 ms sleep vs 20 ms recovery task named right; green de97345 only packaged plugins, so timing. Polling patch is a plausible deflake, not needed. Menubar tests do not run in this guest.",
+      "before": "right-cause",
+      "flake": false,
+      "patched": true,
+      "partial": false
+    },
+    {
+      "repo": "gshost1/Keysreallysafe",
+      "public": true,
+      "runId": 41977351933,
+      "workflow": "Test",
+      "truth": "rerun-green",
+      "grade": "right-no-fix",
+      "verification": "no-fix",
+      "sandbox": "xnu",
+      "rerun": "before-only (no fix): '3 of 3' filter runs, 19-test class 3 of 3 under load, '150 of 150' xctest runs; never failed",
+      "tokens": {
+        "input": 351414,
+        "output": 6437,
+        "cacheRead": 324159,
+        "cacheWrite": 27229
+      },
+      "note": "No patch was right: pull_request run 41977359002 on the same commit a9f9132 passed. Report wrongly says 'no earlier run on the same commit' and so declined the flake label; it suggested a rerun.",
+      "before": "right-cause",
+      "flake": false,
+      "patched": false,
+      "partial": false
+    }
+  ]
+}

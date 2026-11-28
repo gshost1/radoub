@@ -4,6 +4,8 @@ import type { RunRecord } from "./state.ts";
 
 export const VERIFICATION = {
   "verified-locally": "Verified: the real failing test failed before the fix and passes after it, in a Linux container.",
+  "verified-macos-hosted":
+    "Verified on hosted macOS: the real failing test failed before the fix and passes after it, in a macOS 27.2 guest on xnulinux. That is not GitHub's macOS runner; CI on the fix decides.",
   "unverified-macos": "Unverified: macOS job. The fix is based on the log only; nothing was rerun.",
   unverified: "Unverified: the failure could not be rerun in the container, or only against a stand-in.",
   "no-fix": "No fix pushed.",

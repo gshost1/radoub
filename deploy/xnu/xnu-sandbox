@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""xnu-sandbox: radoub's helper on the xnulinux VM. One macOS guest per radoub session.
+
+radoub's SSH key may run only this program: its line in ~/.ssh/authorized_keys is
+
+    restrict,command="/home/george/radoub/xnu-sandbox --ssh" ssh-ed25519 ... radoub-xnu
+
+With --ssh the verb comes from SSH_ORIGINAL_COMMAND. Every argument after the verb is a session
+id or base64url data; nothing the caller sends reaches a shell on this host. Commands, files and
+paths go only to the guest, quoted, as the guest user.
+
+Verbs (SID: 24 lowercase hex characters, radoub's hash of its session id):
+    status [SID]          JSON: is a guest up, is it SID's, is it reachable
+    start SID             boot a fresh copy-on-write guest for SID (idempotent for SID; exit 75 when
+                          another session holds the only guest)
+    exec SID DATA         DATA: base64url JSON {"id","cwd","cmd","env","timeout"}; runs cmd under
+                          bash -lc in the guest, stdin/stdout/stderr passed through; exit = its code
+    kill SID ID           kill the process group of exec ID
+    get SID PATH          the guest file at PATH (base64url) on stdout; exit 3 missing, 4 directory
+    put SID PATH          stdin into the guest file at PATH, parents created
+    rm SID PATH FLAGS     FLAGS: "f", "r", "fr" or "-"
+    stop SID              tear SID's guest down (idempotent)
+Exit 254 means: no live guest for SID (never booted, stopped, or died).
+
+Not over SSH:
+    watchdog              run by radoub-xnu-watchdog.timer: tears down a guest with no helper call
+                          for --guest-idle minutes, powers the VM off when there is no guest and no
+                          helper call (and no boot) for --vm-idle minutes
+    install               creates the state directory and installs the watchdog timer (sudo -n)
+
+The guest boot, the copy-on-write overlay and its teardown are xnu-runnerd's own code (imported
+from --runnerd): the golden image is attached read-only and never written.
+"""
+
+import base64
+import contextlib
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+STATE_DIR = os.environ.get("XNU_SANDBOX_STATE", "/var/tmp/radoub-xnu")
+RUNNERD = os.environ.get("XNU_SANDBOX_RUNNERD", "/home/george/w/poc/scripts/xnu-runnerd")
+STATE = os.path.join(STATE_DIR, "state.json")
+LOCK = os.path.join(STATE_DIR, "lock")
+LAST_CALL = os.path.join(STATE_DIR, "last-call")
+GUEST_WORKSPACE = "/Users/xnu/workspace"
+GUEST_EXEC_DIR = "/Users/xnu/.radoub-exec"
+GUEST_IDLE_MIN = int(os.environ.get("XNU_SANDBOX_GUEST_IDLE_MIN", "60"))
+VM_IDLE_MIN = int(os.environ.get("XNU_SANDBOX_VM_IDLE_MIN", "30"))
+MAX_EXEC_S = 3 * 3600
+GUEST_NET = "xnu0"
+
+SID = re.compile(r"^[0-9a-f]{24}$")
+EXEC_ID = re.compile(r"^[0-9a-f]{16}$")
+TOKEN = re.compile(r"^[A-Za-z0-9_-]{1,200000}$")
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+VERBS = {"status": (0, 1), "start": (1, 1), "exec": (2, 2), "kill": (2, 2), "get": (2, 2), "put": (2, 2),
+         "rm": (3, 3), "stop": (1, 1)}
+
+# The guest may reach the internet (package downloads) but not this host's services, the cloud
+# metadata server (it hands out this VM's service-account token) or private networks.
+FWD_CHAIN = "RADOUB-XNU-FWD"
+IN_CHAIN = "RADOUB-XNU-IN"
+FWD_DROP = ["169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
+
+
+class Refused(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def fail(code, message):
+    raise Refused(code, message)
+
+
+def b64(token):
+    if not TOKEN.match(token):
+        fail(2, "bad argument")
+    try:
+        return base64.urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode("utf-8")
+    except Exception:
+        fail(2, "bad argument")
+
+
+def guest_path(token):
+    path = b64(token)
+    if not path.startswith("/") or "\0" in path or "\n" in path or len(path) > 4096:
+        fail(2, "bad path")
+    return path
+
+
+def load_runnerd():
+    loader = importlib.machinery.SourceFileLoader("xnu_runnerd", RUNNERD)
+    spec = importlib.util.spec_from_loader("xnu_runnerd", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def runnerd_args(rd):
+    p = rd.build_parser()
+    a = p.parse_args(["--mode", "mock-queue", "--job-script", "/dev/null", "--count", "1",
+                      "--shm-dir", os.path.join(STATE_DIR, "cow"), "--cow-size", "24G",
+                      "--log-dir", os.path.join(STATE_DIR, "logs"),
+                      "--telemetry-log", os.path.join(STATE_DIR, "telemetry.jsonl"),
+                      "--ram-scratch-mb", "0", "--boot-timeout", "120", "--boot-retries", "2"])
+    rd.validate(a, p)
+    return a
+
+
+def read_state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def write_state(state):
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, STATE)
+
+
+def touch():
+    with open(LAST_CALL, "a"):
+        pass
+    os.utime(LAST_CALL)
+
+
+@contextlib.contextmanager
+def locked(timeout=600):
+    fd = os.open(LOCK, os.O_CREAT | os.O_RDWR, 0o600)
+    t0 = time.monotonic()
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() - t0 > timeout:
+                    fail(75, "busy: another start or stop is running")
+                time.sleep(0.5)
+        yield
+    finally:
+        os.close(fd)
+
+
+def ssh_guest(rd, a, ip, remote, **kw):
+    argv = ["ssh", "-i", a.ssh_key, *rd.SSH_OPTS, "-o", "ConnectTimeout=10", f"{a.guest_user}@{ip}",
+            "/bin/bash -c " + shlex.quote(remote)]
+    return subprocess.run(argv, env=rd.child_env(), **kw)
+
+
+def guest_alive(rd, a, ip):
+    try:
+        r = ssh_guest(rd, a, ip, "true", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL, timeout=15)
+        return r.returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def resources(rd, state):
+    res = rd.Resources(state["job_id"], os.path.join(STATE_DIR, "cow"))
+    res.base_loop, res.cow_loop = state.get("base_loop"), state.get("cow_loop")
+    res.dm_active, res.booted = bool(state.get("dm_active")), bool(state.get("booted"))
+    return res
+
+
+def teardown(rd, a, state):
+    sup = rd.Supervisor(a, rd.RealHost(a))
+    ok = sup.teardown(resources(rd, state))
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(STATE)
+    return ok
+
+
+def sudo(*cmd):
+    return subprocess.run(["sudo", "-n", *cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          timeout=30)
+
+
+def guest_firewall():
+    """Idempotent: (re)builds the two chains and hooks them in for traffic from the guest NIC."""
+    # Run after the boot: the boot's vm-net-up.sh inserts its own ACCEPT for the guest NIC at the top
+    # of FORWARD, so these jumps are (re)inserted above it every time.
+    for chain, parent in ((FWD_CHAIN, "FORWARD"), (IN_CHAIN, "INPUT")):
+        sudo("iptables", "-N", chain)
+        sudo("iptables", "-F", chain)
+        while sudo("iptables", "-D", parent, "-i", GUEST_NET, "-j", chain).returncode == 0:
+            pass
+        r = sudo("iptables", "-I", parent, "1", "-i", GUEST_NET, "-j", chain)
+        if r.returncode != 0:
+            fail(1, f"guest firewall: {r.stderr.strip()[:200]}")
+    rules = [[FWD_CHAIN, "-d", net, "-j", "DROP"] for net in FWD_DROP]
+    rules += [
+        [IN_CHAIN, "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"],
+        [IN_CHAIN, "-p", "udp", "--dport", "67", "-j", "ACCEPT"],
+        [IN_CHAIN, "-p", "udp", "--dport", "53", "-j", "ACCEPT"],
+        [IN_CHAIN, "-p", "tcp", "--dport", "53", "-j", "ACCEPT"],
+        [IN_CHAIN, "-j", "DROP"],
+    ]
+    for rule in rules:
+        r = sudo("iptables", "-A", *rule)
+        if r.returncode != 0:
+            fail(1, f"guest firewall: {r.stderr.strip()[:200]}")
+
+
+def mine(state, sid):
+    return state is not None and state.get("sid") == sid
+
+
+# --------------------------------------------------------------------------- verbs
+
+def v_status(rd, a, sid=None):
+    state = read_state()
+    out = {"guest": "up" if state else "none", "mine": mine(state, sid) if sid else False}
+    if state and (not sid or mine(state, sid)):
+        out["alive"] = guest_alive(rd, a, state["ip"])
+        out["since"] = state.get("started")
+    print(json.dumps(out))
+    return 0
+
+
+def v_start(rd, a, sid):
+    with locked():
+        state = read_state()
+        if state:
+            if mine(state, sid) and guest_alive(rd, a, state["ip"]):
+                print(json.dumps({"ok": True, "reused": True}))
+                return 0
+            if not mine(state, sid) and guest_alive(rd, a, state["ip"]):
+                fail(75, "busy: the guest belongs to another session")
+            teardown(rd, a, state)
+        host = rd.RealHost(a)
+        if host.xnu_loaded():
+            host.reap_stale(a.shm_dir)
+        os.makedirs(a.shm_dir, mode=0o700, exist_ok=True)
+        os.makedirs(a.log_dir, mode=0o700, exist_ok=True)
+        sup = rd.Supervisor(a, host)
+        sup.check_golden()
+        job_id = f"radoub-{int(time.time())}-{os.getpid()}"
+        res = rd.Resources(job_id, a.shm_dir)
+        t0 = time.monotonic()
+        record = {"sid": sid, "job_id": job_id, "started": int(time.time())}
+        try:
+            ip, attempts = sup.boot(res, 1)
+        except Exception as e:
+            sup.teardown(res)
+            fail(1, f"boot failed: {str(e)[:300]}")
+        record.update(ip=ip, base_loop=res.base_loop, cow_loop=res.cow_loop, dm_active=res.dm_active,
+                      booted=res.booted)
+        write_state(record)
+        try:
+            guest_firewall()
+        except Refused:
+            teardown(rd, a, record)
+            raise
+        r = ssh_guest(rd, a, ip, f"mkdir -p {GUEST_WORKSPACE} {GUEST_EXEC_DIR}", stdin=subprocess.DEVNULL,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+        if r.returncode != 0:
+            teardown(rd, a, record)
+            fail(1, "guest workspace setup failed")
+        print(json.dumps({"ok": True, "bootSeconds": round(time.monotonic() - t0, 1), "attempts": attempts,
+                          "workspace": GUEST_WORKSPACE}))
+        return 0
+
+
+def live_guest(rd, a, sid):
+    state = read_state()
+    if not mine(state, sid):
+        fail(254, "no guest for this session")
+    return state
+
+
+def gone_or(rd, a, state, rc):
+    """ssh exits 255 on its own failures: tell a dead guest from a command that exited 255."""
+    if rc == 255 and not guest_alive(rd, a, state["ip"]):
+        print("radoub-xnu: the guest is gone", file=sys.stderr)
+        return 254
+    return rc
+
+
+def v_exec(rd, a, sid, data):
+    state = live_guest(rd, a, sid)
+    try:
+        req = json.loads(b64(data))
+        exec_id, cwd, cmd, env = req["id"], req["cwd"], req["cmd"], req.get("env", {})
+        timeout = int(req.get("timeout", MAX_EXEC_S))
+    except Refused:
+        raise
+    except Exception:
+        fail(2, "bad exec request")
+    if not (isinstance(exec_id, str) and EXEC_ID.match(exec_id)):
+        fail(2, "bad exec id")
+    if not (isinstance(cwd, str) and cwd.startswith("/") and "\0" not in cwd and "\n" not in cwd):
+        fail(2, "bad cwd")
+    if not isinstance(cmd, str) or "\0" in cmd:
+        fail(2, "bad command")
+    if not isinstance(env, dict) or not all(isinstance(k, str) and ENV_NAME.match(k) and isinstance(v, str)
+                                            and "\0" not in v for k, v in env.items()):
+        fail(2, "bad env")
+    timeout = max(1, min(timeout, MAX_EXEC_S))
+    pid_file = f"{GUEST_EXEC_DIR}/{exec_id}"
+    exports = "".join(f"export {k}={shlex.quote(v)}; " for k, v in env.items())
+    # Job control gives the command its own process group, so `kill` ends all of it; it is turned
+    # off again at once, so bash prints no job notices.
+    remote = (f"cd {shlex.quote(cwd)} || exit 1; {exports}set -m; "
+              f"/bin/bash -lc {shlex.quote(cmd)} <&0 & _p=$!; set +m; echo $_p > {pid_file}; "
+              f"wait $_p; _rc=$?; rm -f {pid_file}; exit $_rc")
+    stop = threading.Event()
+
+    def heartbeat():
+        while not stop.wait(60):
+            with contextlib.suppress(OSError):
+                touch()
+
+    threading.Thread(target=heartbeat, daemon=True).start()
+    argv = ["ssh", "-i", a.ssh_key, *rd.SSH_OPTS, "-o", "ConnectTimeout=10", f"{a.guest_user}@{state['ip']}",
+            "/bin/bash -c " + shlex.quote(remote)]
+    try:
+        p = subprocess.Popen(argv, env=rd.child_env(), start_new_session=True)
+    except OSError as e:
+        stop.set()
+        fail(2, f"command too long for one exec ({e.strerror}); send it as a file")
+    try:
+        rc = p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_exec(rd, a, state, exec_id)
+        p.kill()
+        p.wait()
+        print(f"radoub-xnu: command timed out after {timeout}s", file=sys.stderr)
+        return 124
+    finally:
+        stop.set()
+    return gone_or(rd, a, state, rc)
+
+
+def kill_exec(rd, a, state, exec_id):
+    pid_file = f"{GUEST_EXEC_DIR}/{exec_id}"
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        ssh_guest(rd, a, state["ip"], f"p=$(cat {pid_file} 2>/dev/null) && kill -KILL -- -$p 2>/dev/null; "
+                  f"rm -f {pid_file}; true", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL, timeout=30)
+
+
+def v_kill(rd, a, sid, exec_id):
+    if not EXEC_ID.match(exec_id):
+        fail(2, "bad exec id")
+    kill_exec(rd, a, live_guest(rd, a, sid), exec_id)
+    return 0
+
+
+def v_get(rd, a, sid, token):
+    state = live_guest(rd, a, sid)
+    q = shlex.quote(guest_path(token))
+    r = ssh_guest(rd, a, state["ip"], f"if [ -d {q} ]; then exit 4; fi; [ -e {q} ] || exit 3; exec cat -- {q}",
+                  stdin=subprocess.DEVNULL, timeout=600)
+    return gone_or(rd, a, state, r.returncode)
+
+
+def v_put(rd, a, sid, token):
+    state = live_guest(rd, a, sid)
+    path = guest_path(token)
+    q, parent = shlex.quote(path), shlex.quote(os.path.dirname(path) or "/")
+    r = ssh_guest(rd, a, state["ip"], f"mkdir -p -- {parent} && cat > {q}", timeout=600)
+    return gone_or(rd, a, state, r.returncode)
+
+
+def v_rm(rd, a, sid, token, flags):
+    if flags not in ("-", "f", "r", "fr"):
+        fail(2, "bad flags")
+    state = live_guest(rd, a, sid)
+    opts = "" if flags == "-" else f"-{flags} "
+    r = ssh_guest(rd, a, state["ip"], f"rm {opts}-- {shlex.quote(guest_path(token))}",
+                  stdin=subprocess.DEVNULL, timeout=600)
+    return gone_or(rd, a, state, r.returncode)
+
+
+def v_stop(rd, a, sid):
+    with locked():
+        state = read_state()
+        if mine(state, sid):
+            teardown(rd, a, state)
+    print(json.dumps({"ok": True}))
+    return 0
+
+
+def age_min(path):
+    try:
+        return (time.time() - os.stat(path).st_mtime) / 60
+    except FileNotFoundError:
+        return float("inf")
+
+
+def uptime_min():
+    with open("/proc/uptime") as f:
+        return float(f.read().split()[0]) / 60
+
+
+def v_watchdog(rd, a):
+    with locked(timeout=60):
+        state = read_state()
+        idle = min(age_min(LAST_CALL), uptime_min())
+        if state and idle >= GUEST_IDLE_MIN:
+            print(f"watchdog: guest of {state.get('sid')} idle {idle:.0f} min, tearing it down")
+            teardown(rd, a, state)
+            state = None
+        if state is None and idle >= VM_IDLE_MIN and not rd.RealHost(a).xnu_loaded():
+            print(f"watchdog: no guest and no call for {idle:.0f} min, powering off")
+            sudo("systemctl", "poweroff")
+    return 0
+
+
+UNIT_SERVICE = """[Unit]
+Description=radoub xnu-sandbox watchdog (tear down idle guests, power off an idle VM)
+
+[Service]
+Type=oneshot
+User={user}
+ExecStart={path} watchdog
+"""
+UNIT_TIMER = """[Unit]
+Description=radoub xnu-sandbox watchdog every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+"""
+
+
+def v_install(rd, a):
+    path = os.path.realpath(__file__)
+    user = os.environ.get("USER") or "george"
+    for name, text in (("radoub-xnu-watchdog.service", UNIT_SERVICE.format(user=user, path=path)),
+                       ("radoub-xnu-watchdog.timer", UNIT_TIMER)):
+        r = subprocess.run(["sudo", "-n", "tee", f"/etc/systemd/system/{name}"], input=text, text=True,
+                           stdout=subprocess.DEVNULL)
+        if r.returncode != 0:
+            fail(1, f"could not write {name}")
+    for cmd in (["systemctl", "daemon-reload"], ["systemctl", "enable", "--now", "radoub-xnu-watchdog.timer"]):
+        if sudo(*cmd).returncode != 0:
+            fail(1, " ".join(cmd) + " failed")
+    print("installed radoub-xnu-watchdog.timer")
+    return 0
+
+
+def main(argv):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    if argv[1:] == ["--ssh"]:
+        words = os.environ.get("SSH_ORIGINAL_COMMAND", "").split()
+        if not words or words[0] not in VERBS:
+            fail(2, "unknown verb")
+        verb, args = words[0], words[1:]
+        low, high = VERBS[verb]
+        if not low <= len(args) <= high:
+            fail(2, "wrong number of arguments")
+        if args and not SID.match(args[0]):
+            fail(2, "bad session id")
+        touch()
+    elif argv[1:] in (["watchdog"], ["install"]):
+        verb, args = argv[1], []
+    else:
+        fail(2, "usage: xnu-sandbox --ssh | watchdog | install")
+    # Start and stop finish what they began even if the caller hangs up.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    rd = load_runnerd()
+    a = runnerd_args(rd)
+    return globals()[f"v_{verb}"](rd, a, *args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except Refused as e:
+        print(f"radoub-xnu: {e}", file=sys.stderr)
+        sys.exit(e.code)
