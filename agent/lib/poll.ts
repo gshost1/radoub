@@ -311,7 +311,8 @@ async function tick(send: Send, probe: ModelProbe): Promise<PollSummary> {
         // CI results the listing above cannot see: long runs that started before the window, or
         // no run at all. Only once the model is up, like every other CI result.
         if (plan.mode === "all") await checkWaitingFixes(token, repository, now, config.ciDeadlineMs, bot, me, dispatch, summary);
-        // A rerun radoub started: GitHub alone decides it, no model needed to read the result.
+        // A rerun radoub started: GitHub alone decides it. Read on ticks that list this repository;
+        // while an outage holds (or a probe run takes the tick) it waits for the next such tick.
         if (await checkReruns(token, repository, now, config.ciDeadlineMs, summary)) await flush();
       }
     }
