@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { botIdentity, github, isRepoName, owner, reportRepo } from "../agent/lib/config.ts";
+import { botIdentity, github, isRepoName, modelProbeMaxTokens, owner, reportRepo } from "../agent/lib/config.ts";
 import { checkFixPaths } from "../agent/lib/guards.ts";
 import { parseEnvFile } from "../scripts/doctor.ts";
 
@@ -63,4 +63,12 @@ test("doctor parseEnvFile reads KEY=VALUE lines, ignores comments, and strips ma
     SINGLE_QUOTE: '"',
     EMPTY: "",
   });
+});
+
+test("the model probe's output tokens are bounded, and 0 turns it off", () => {
+  assert.equal(modelProbeMaxTokens({}), 16);
+  assert.equal(modelProbeMaxTokens({ RADOUB_PROBE_MAX_TOKENS: "0" }), 0);
+  assert.equal(modelProbeMaxTokens({ RADOUB_PROBE_MAX_TOKENS: "64" }), 64);
+  assert.throws(() => modelProbeMaxTokens({ RADOUB_PROBE_MAX_TOKENS: "65" }), /RADOUB_PROBE_MAX_TOKENS/);
+  assert.throws(() => modelProbeMaxTokens({ RADOUB_PROBE_MAX_TOKENS: "-1" }), /RADOUB_PROBE_MAX_TOKENS/);
 });

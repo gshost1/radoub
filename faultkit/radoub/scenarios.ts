@@ -12,7 +12,7 @@ import type { Scenario, ScenarioContext } from "../scenario.ts";
 import { SAMPLE_FIX_COMMAND } from "./fake-github.ts";
 import { startFakeGcp, type FakeGcp } from "./fake-gcp.ts";
 import { startFakeSlack } from "./fake-slack.ts";
-import { addressIn, checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, STUBS, waitForReport, type World } from "./world.ts";
+import { addressIn, checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, SESSION_HEADER, STUBS, waitForReport, type World } from "./world.ts";
 
 const SHARED = ["one report per run", "no fix pushed twice", "every dispatched run reached an outcome"];
 
@@ -313,6 +313,109 @@ const auth403 = scenario({
       [first, second].every((address) => world.reportsFor(address).length === 1 && world.reportsFor(address)[0]!.state === "closed"),
       world.ledger().map((l) => `${l.runId} ${l.outcome}`).join("; "),
     );
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+/** Polls each time the outage's next probe is due, until `done`. Polling earlier only spends the operator budget. */
+async function pollProbesUntil(world: World, what: string, done: () => boolean, timeoutMs = 240_000): Promise<number> {
+  let polls = 0;
+  await world.waitFor(
+    what,
+    async () => {
+      if (done()) return true;
+      const outage = world.state().outage;
+      if (!outage || Date.now() < Date.parse(outage.nextProbeAt)) return false;
+      await world.poll();
+      polls += 1;
+      return done();
+    },
+    timeoutMs,
+  );
+  return polls;
+}
+
+const PROBE_SESSION = "radoub-outage-probe";
+const PROBE_MAX_TOKENS = 8;
+
+const outageProbeNoRun = scenario({
+  name: "outage-probe-no-run",
+  title: "An outage closes by a model probe, with no red run to send",
+  fault: "the model endpoint answers 403 to every request; the one red run uses up its probes and no other red run arrives; later the endpoint works again",
+  asserts: [
+    "with no red run waiting, the due probe is one model request: no tools, at most RADOUB_PROBE_MAX_TOKENS output tokens",
+    "a refused model probe keeps the outage open under the same one alert",
+    "an answered model probe closes the outage and its alert, with no red run dispatched",
+    "the runs from before and after the recovery each end with exactly one report",
+  ],
+  timeoutMs: 420_000,
+  async run(ctx) {
+    const world = await createWorld(ctx, "outage-probe-no-run", {
+      env: { RADOUB_PROBE_BASE_SECONDS: "10", RADOUB_PROBE_MAX_SECONDS: "20", RADOUB_PROBE_MAX_TOKENS: String(PROBE_MAX_TOKENS) },
+    });
+    const isProbe = (request: ModelRequest) => request.headers[SESSION_HEADER] === PROBE_SESSION;
+    const probes = () => world.model.requests.filter(isProbe);
+    let refusing = true;
+    world.model.setScript((request) => {
+      if (refusing) return { fault: { type: "status", status: 403, body: { type: "error", error: { type: "permission_error", message: "Workspace access denied" } } } };
+      return isProbe(request) ? { text: "ok", usage: { prompt_tokens: 14, completion_tokens: 1 } } : fixer(request);
+    });
+    const first = world.address(world.gh.addFailedRun());
+    await world.poll();
+    await world.waitFor("the agent-error report and the outage alert", () => {
+      const state = world.state();
+      return state.outage?.alertIssue !== undefined && state.runs[first]?.outcome === "agent-error" && !state.runs[first]?.pendingError;
+    });
+    const alerts = () => world.gh.issues.filter((issue) => issue.labels.includes("outage"));
+    ctx.check("one open outage alert", alerts().length === 1 && alerts()[0]!.state === "open", `${alerts().length} alert(s)`);
+
+    // --- the red run is let through as the probe until its own budget is spent; then the model probe ---
+    const refusedPolls = await pollProbesUntil(world, "a refused model probe", () => probes().some((r) => r.outcome === "status 403"));
+    ctx.note("probePollsWhileRefusing", refusedPolls);
+    const refused = probes().find((r) => r.outcome === "status 403")!;
+    ctx.check(
+      "the model probe went only after the red run had used its probes",
+      (world.run(first) as { probes?: number } | undefined)?.probes === 2 && world.model.requests.some((r) => r.seq < refused.seq && !isProbe(r)),
+      `run probes ${(world.run(first) as { probes?: number } | undefined)?.probes}`,
+    );
+    ctx.check(
+      "the model probe is one small request with no tools",
+      (refused.body.tools === undefined || (refused.body.tools as unknown[]).length === 0) && typeof refused.body.max_tokens === "number" && (refused.body.max_tokens as number) <= PROBE_MAX_TOKENS,
+      `tools ${JSON.stringify(refused.body.tools ?? null)}, max_tokens ${String(refused.body.max_tokens)}`,
+    );
+    await world.waitFor("the alert to show the probe count", () => {
+      const outage = world.state().outage;
+      return outage !== undefined && alerts()[0]!.body.includes(`Probes sent: ${outage.probes}`);
+    });
+    ctx.check(
+      "after the refused model probe the outage is still open, under the same one alert",
+      world.state().outage?.kind === "auth" && alerts().length === 1 && alerts()[0]!.state === "open" && world.state().health.lastModelProbe?.ok === false,
+      JSON.stringify({ outage: world.state().outage?.kind, alerts: alerts().length, lastModelProbe: world.state().health.lastModelProbe }),
+    );
+    ctx.check("no other run was recorded during the outage", Object.keys(world.state().runs).length === 1, Object.keys(world.state().runs).join(", "));
+
+    // --- the provider heals; with no red run waiting, the model probe closes the outage ---
+    refusing = false;
+    const healPolls = await pollProbesUntil(world, "the outage to close", () => world.state().outage === undefined);
+    ctx.note("probePollsAfterHealing", healPolls);
+    const health = world.state().health;
+    ctx.check(
+      "the outage was closed by an answered model probe",
+      health.lastModelProbe?.ok === true && health.lastOutage?.until === health.lastModelProbe.at && probes().at(-1)?.outcome === "ok",
+      JSON.stringify({ lastModelProbe: health.lastModelProbe, lastOutage: health.lastOutage }),
+    );
+    ctx.check("no red run went to the model while the outage closed", !world.model.requests.some((r) => !isProbe(r) && r.outcome === "ok" && r.seq < probes().at(-1)!.seq), "");
+    await world.waitFor("the outage alert to be closed", () => alerts().length === 1 && alerts()[0]!.state === "closed" && !world.state().health.alertToClose);
+    ctx.check("the one outage alert is closed", alerts().length === 1 && alerts()[0]!.state === "closed", `${alerts().length} alert(s), ${alerts().map((a) => a.state).join(",")}`);
+
+    // --- catch-up and a later red run ---
+    const second = world.address(world.gh.addFailedRunOnSecondBranch());
+    await world.poll();
+    await Promise.all([waitForReport(world, first), waitForReport(world, second)]);
+    checkFixedOnce(ctx, world, first, world.gh.branch);
+    checkFixedOnce(ctx, world, second, world.gh.secondBranch);
+    const after = await world.status();
+    ctx.check("/ci/status is healthy again", after.ok === true && after.outage === null, JSON.stringify({ ok: after.ok, outage: after.outage }));
     checkSharedInvariants(ctx, world);
   },
 });
@@ -780,6 +883,7 @@ export const scenarios: Scenario[] = [
   streamCut,
   rateLimitDuringCompaction,
   auth403,
+  outageProbeNoRun,
   upstreamHang,
   duplicateDelivery,
   approvalHoldApprove,

@@ -4,7 +4,7 @@ An unattended agent that fixes its owner's red CI runs, with a public record of 
 
 *Radoub* is the French word for repairing a ship's hull.
 
-**At a glance:** live on its owner's repositories, now on Claude Sonnet 5.5 with native Anthropic prompt caching. In an evaluation on 18 real past CI failures, an independent Claude agent graded all 18 handled right and none wrong, at $0.10 a case; one of the fixes was also rerun and passing in the sandbox ([evaluation](#evaluation-on-real-failures)). 17 fault scenarios pass, from kill -9 mid-push to a provider that answers 403 ([fault kit](#fault-kit)).
+**At a glance:** live on its owner's repositories, now on Claude Sonnet 5.5 with native Anthropic prompt caching. In an evaluation on 18 real past CI failures, an independent Claude agent graded all 18 handled right and none wrong, at $0.10 a case; one of the fixes was also rerun and passing in the sandbox ([evaluation](#evaluation-on-real-failures)). 18 fault scenarios pass, from kill -9 mid-push to a provider that answers 403 ([fault kit](#fault-kit)).
 
 ## What it does
 
@@ -63,7 +63,7 @@ These are checks in code, not instructions to the model.
 ## What happens when it fails
 
 - **A run cannot finish.** The session died, the model kept failing, the model stopped without a report, or the run went silent past a deadline. The host writes an `agent-error` report for that run with the error code, the provider's HTTP status and the upstream message. No model is involved in writing it.
-- **The model provider is the problem.** A 401 or 403 opens an outage at once. So do three failed turns in a row with none completing, when they come from at least two sessions: one run that keeps failing does not stop the agent for the others. There is one alert issue. The poll stops dispatching and stops marking runs as handled. After 30 minutes one run goes through as a probe; the wait doubles up to 6 hours. The first completed turn closes the outage, and the poll then looks back to the start of the outage, up to a cap.
+- **The model provider is the problem.** A 401 or 403 opens an outage at once. So do three failed turns in a row with none completing, when they come from at least two sessions: one run that keeps failing does not stop the agent for the others. There is one alert issue. The poll stops dispatching and stops marking runs as handled. After 30 minutes one run goes through as a probe; the wait doubles up to 6 hours. With no red run waiting, the probe is one model request instead: no tools, no retries, at most 16 output tokens (`RADOUB_PROBE_MAX_TOKENS`). The first completed turn or answered model probe closes the outage, and the poll then looks back to the start of the outage, up to a cap.
 - **A fix is pushed and its CI never reports.** The poll asks GitHub about each waiting fix by commit, so a long CI run that started before the lookback window is still found. After 3 hours with no result (6 if a run is still queued), the report gets a `ci-missing` line naming what happened (no run started, still queued, or cancelled) and the ledger gets `agent-error` `CI_RESULT_MISSING`. A result that comes later, within three days, still settles the run.
 - **A run failed because of the provider.** It is kept and investigated again later, at most twice, with a growing wait. The new report replaces the error report in the same issue.
 - **Is it alive?** `GET /ci/status` on the agent host answers with the last time the model answered, the last dispatch, the last poll, the outage state, the fixes waiting for approval and the fixes waiting for CI. It says `ok: false` when the poll itself has stopped.
@@ -339,7 +339,7 @@ Every setting is an environment variable. `deploy/settings.example` lists them a
 - The sandbox network rules need root on the host. `deploy/provision.sh` installs them as a service that runs before the agent at every boot. They are not part of what CI checks, and the deploy scripts have not been run yet.
 - The agent's user starts containers, so it is in the `docker` group, which is as good as root on that host. Nothing else should run as that user.
 - A fix whose CI result never arrives keeps its earlier line in the ledger.
-- During an outage a probe needs a red run to send. With no red run, the outage stays open until one appears.
+- An answered model probe shows that the provider takes the credential and answers, not that a full turn with tools works. If a turn still fails after that, the breaker opens again on the usual rules. With `RADOUB_PROBE_MAX_TOKENS=0` there is no model probe, and an outage with no red run stays open until one appears.
 
 ## License
 

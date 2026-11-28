@@ -189,7 +189,7 @@ export function outageReport(
     "",
     recoveredAt
       ? "Red runs from the outage window are being picked up now, as far back as the lookback cap allows."
-      : "While this is open the poll dispatches nothing and marks no run as handled. One run is let through as a probe after each backoff. The first completed turn closes this.",
+      : "While this is open the poll dispatches nothing and marks no run as handled. After each backoff one run is let through as a probe, or, with no red run waiting, one tiny model request (no tools). The first completed turn or answered model probe closes this.",
     "",
     OUTAGE_MARKER,
   ]

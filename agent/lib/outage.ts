@@ -5,8 +5,10 @@
 // breaker turns "the model is unreachable" into a state the poll obeys:
 //   - open:   an auth failure (401/403), or several failed turns in a row with none completing
 //   - while open: one alert report; the poll dispatches nothing and records nothing as handled
-//   - probe:  after a backoff (30 min, doubling, capped at 6 h) exactly one run is let through
-//   - close:  the first completed turn; the poll then looks back to the start of the outage
+//   - probe:  after a backoff (30 min, doubling, capped at 6 h) exactly one run is let through; with
+//             no red run waiting, a model probe instead (a few tokens, no tools; see lib/probe.ts)
+//   - close:  the first completed turn or answered model probe; the poll then looks back to the
+//             start of the outage
 
 export interface Failure {
   /** eve's error code, or one of radoub's own (NO_REPORT, RUN_TIMED_OUT, ...). */
@@ -48,6 +50,8 @@ export interface Health {
   lastOutage?: { since: string; until: string; kind: Outage["kind"]; probes: number };
   /** A closed outage whose alert issue still has to be closed. */
   alertToClose?: { outage: Outage; until: string };
+  /** The last model probe: a tiny request sent during an outage when no red run was waiting. */
+  lastModelProbe?: { at: string; ok: boolean; status?: number; inputTokens?: number; outputTokens?: number };
 }
 
 export const FAILURES_TO_OPEN = 3;
@@ -56,7 +60,10 @@ export const PROBE_MAX_MS = 6 * 60 * 60_000;
 
 export type FailureKind = "auth" | "model" | "other";
 
-const MODEL_CODES = new Set(["MODEL_CALL_FAILED", "MODEL_CREDENTIAL_FAILED", "MODEL_CREATE_FAILED"]);
+const MODEL_CODES = new Set(["MODEL_CALL_FAILED", "MODEL_CREDENTIAL_FAILED", "MODEL_CREATE_FAILED", "MODEL_PROBE_FAILED"]);
+
+/** The probe address of a model probe, as opposed to a run let through as the probe. */
+export const MODEL_PROBE_ADDRESS = "model-probe";
 
 /**
  * auth:  the provider refuses the credential; retrying cannot help until someone fixes it.
