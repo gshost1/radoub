@@ -382,3 +382,13 @@ test("a model probe for an outage that is already over changes nothing but the h
   assert.equal((s as State).outage?.since, at(50 * MIN).toISOString());
   assert.equal(s.health.lastModelProbe?.ok, true);
 });
+
+test("a model probe refused for the request itself leaves the outage as it was but shows why", () => {
+  const s = inOutage();
+  const before = s.health.consecutiveFailures;
+  applyModelProbe(s, s.outage!.since, { ok: false, status: 404, message: "model not found" }, at(31 * MIN));
+  assert.ok(s.outage);
+  assert.equal(s.health.consecutiveFailures, before, "a 404 says nothing about the provider's health");
+  assert.equal(s.health.lastModelError?.status, 404);
+  assert.equal(s.health.lastModelError?.code, "MODEL_PROBE_FAILED");
+});

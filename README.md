@@ -63,7 +63,7 @@ These are checks in code, not instructions to the model.
 ## What happens when it fails
 
 - **A run cannot finish.** The session died, the model kept failing, the model stopped without a report, or the run went silent past a deadline. The host writes an `agent-error` report for that run with the error code, the provider's HTTP status and the upstream message. No model is involved in writing it.
-- **The model provider is the problem.** A 401 or 403 opens an outage at once. So do three failed turns in a row with none completing, when they come from at least two sessions: one run that keeps failing does not stop the agent for the others. There is one alert issue. The poll stops dispatching and stops marking runs as handled. After 30 minutes one run goes through as a probe; the wait doubles up to 6 hours. With no red run waiting, the probe is one model request instead: no tools, no retries, at most 16 output tokens (`RADOUB_PROBE_MAX_TOKENS`). The first completed turn or answered model probe closes the outage, and the poll then looks back to the start of the outage, up to a cap.
+- **The model provider is the problem.** A 401 or 403 opens an outage at once. So do three failed turns in a row with none completing, when they come from at least two sessions: one run that keeps failing does not stop the agent for the others. There is one alert issue. The poll stops dispatching and stops marking runs as handled. After 30 minutes one run goes through as a probe; the wait doubles up to 6 hours. With no red run waiting, the probe is one model request instead: no tools, no retries, at most 16 output tokens (`RADOUB_PROBE_MAX_TOKENS`). Not for an outage opened by rate limits (429): a tiny request says nothing about those, so there the probe still needs a run. The first completed turn or answered model probe closes the outage, and the poll then looks back to the start of the outage, up to a cap.
 - **A fix is pushed and its CI never reports.** The poll asks GitHub about each waiting fix by commit, so a long CI run that started before the lookback window is still found. After 3 hours with no result (6 if a run is still queued), the report gets a `ci-missing` line naming what happened (no run started, still queued, or cancelled) and the ledger gets `agent-error` `CI_RESULT_MISSING`. A result that comes later, within three days, still settles the run.
 - **A run failed because of the provider.** It is kept and investigated again later, at most twice, with a growing wait. The new report replaces the error report in the same issue.
 - **Is it alive?** `GET /ci/status` on the agent host answers with the last time the model answered, the last dispatch, the last poll, the outage state, the fixes waiting for approval and the fixes waiting for CI. It says `ok: false` when the poll itself has stopped.
@@ -77,7 +77,7 @@ Every scenario also checks three things: each run has exactly one report, no fix
 Writing the scenarios found two bugs in radoub itself, both fixed: a red run listed twice in one answer from GitHub was never dispatched, and a kill between the push and its record lost the fix.
 
 <!-- generated:faultkit:start -->
-17 of 17 scenarios pass, run 2026-11-27 on eve 1.4.0.
+18 of 18 scenarios pass, run 2026-11-28 on eve 1.4.0.
 
 | Scenario | Fault injected | Result | Checks passed |
 |---|---|---|---:|
@@ -88,6 +88,7 @@ Writing the scenarios found two bugs in radoub itself, both fixed: a red run lis
 | `stream-cut` | every answer that would call push_fix is cut mid-stream (half a tool call sent, then the connection dropped), more often than eve retries | pass | 9/9 |
 | `rate-limit-during-compaction` | the model reports a prompt far past the context window, which makes eve compact; the compaction (summary) request is answered 429 more often than eve retries | pass | 9/9 |
 | `auth-403` | the model endpoint answers 403 to every request; a second red run arrives meanwhile; later the endpoint works again | pass | 19/19 |
+| `outage-probe-no-run` | the model endpoint answers 403 to every request; the one red run uses up its probes and no other red run arrives; later the endpoint works again | pass | 18/18 |
 | `upstream-hang` | after the fix is pushed, every model request is accepted and left unanswered past RADOUB_MODEL_TIMEOUT_SECONDS, more often than eve retries; then the model answers again | pass | 9/9 |
 | `duplicate-delivery` | the run is listed twice in one GitHub answer, two polls run at the same moment, a later poll sees it again, and so does a poll after a restart | pass | 10/10 |
 | `approval-unverified-approve` | not a fault: the model has a fix it could not rerun (a macOS job). The guardrail must hold it until the operator approves that patch | pass | 11/11 |
@@ -339,7 +340,7 @@ Every setting is an environment variable. `deploy/settings.example` lists them a
 - The sandbox network rules need root on the host. `deploy/provision.sh` installs them as a service that runs before the agent at every boot. They are not part of what CI checks, and the deploy scripts have not been run yet.
 - The agent's user starts containers, so it is in the `docker` group, which is as good as root on that host. Nothing else should run as that user.
 - A fix whose CI result never arrives keeps its earlier line in the ledger.
-- An answered model probe shows that the provider takes the credential and answers, not that a full turn with tools works. If a turn still fails after that, the breaker opens again on the usual rules. With `RADOUB_PROBE_MAX_TOKENS=0` there is no model probe, and an outage with no red run stays open until one appears.
+- An answered model probe shows that the provider takes the credential and answers, not that a full turn with tools works. If a turn still fails after that, the breaker opens again on the usual rules. An outage opened by rate limits (429), or any outage with `RADOUB_PROBE_MAX_TOKENS=0`, still needs a red run as the probe: with none, it stays open until one appears.
 
 ## License
 

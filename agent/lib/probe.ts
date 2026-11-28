@@ -12,6 +12,8 @@ import { buildModel } from "./provider.ts";
 /** The session id the probe's requests carry (routing header, observedFetch's record). */
 export const PROBE_SESSION = "radoub-outage-probe";
 const PROMPT = "Reply with the single word: ok";
+/** The probe runs inside a poll tick (given up after 10 minutes): it never waits longer than this. */
+export const PROBE_TIMEOUT_MS = 60_000;
 
 export interface ModelProbeOutcome {
   ok: boolean;
@@ -31,12 +33,12 @@ export const sendModelProbe: ModelProbe = async (maxTokens) => {
   try {
     const config = parseModelConfig(process.env, (path) => readFileSync(path, "utf8"));
     const result = await generateText({
-      model: buildModel(config, PROBE_SESSION),
+      model: buildModel({ ...config, timeoutMs: Math.min(config.timeoutMs, PROBE_TIMEOUT_MS) }, PROBE_SESSION),
       prompt: PROMPT,
       maxOutputTokens: maxTokens,
       // One request per probe: the backoff between probes is the retry.
       maxRetries: 0,
-      abortSignal: AbortSignal.timeout(config.timeoutMs),
+      abortSignal: AbortSignal.timeout(Math.min(config.timeoutMs, PROBE_TIMEOUT_MS)),
     });
     return {
       ok: true,

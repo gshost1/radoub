@@ -66,6 +66,15 @@ const MODEL_CODES = new Set(["MODEL_CALL_FAILED", "MODEL_CREDENTIAL_FAILED", "MO
 export const MODEL_PROBE_ADDRESS = "model-probe";
 
 /**
+ * Whether a model probe (a few tokens, no tools) can tell that this outage is over. Not for one
+ * opened by rate limits: those depend on load, so a tiny request gets through while real turns
+ * would still be refused. Such an outage keeps waiting for a run to be the probe.
+ */
+export function modelProbeMayClose(outage: Pick<Outage, "failure">): boolean {
+  return outage.failure.status !== 429;
+}
+
+/**
  * auth:  the provider refuses the credential; retrying cannot help until someone fixes it.
  * model: the provider is failing or unreachable; it may recover by itself.
  * other: a problem with this one run (a request the provider rejects, a tool crash, a timeout).

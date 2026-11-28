@@ -8,7 +8,7 @@ import { accept, consider, forget, releaseFollowup, restoreRequeue, takePendingN
 import { ciVerdict, LOOKUP_AFTER_MS, markCiMissing, waitingForCi } from "./ci-wait.ts";
 import { applyModelProbe, applyWatchdog, flush, killSwitchOn } from "./lifecycle.ts";
 import { notifyRun } from "./notify.ts";
-import { MODEL_PROBE_ADDRESS, pollFinished, pollPlan, probeSent, type PollPlan } from "./outage.ts";
+import { MODEL_PROBE_ADDRESS, modelProbeMayClose, pollFinished, pollPlan, probeSent, type PollPlan } from "./outage.ts";
 import { sendModelProbe, type ModelProbe } from "./probe.ts";
 import { loadState, updateState } from "./state.ts";
 
@@ -127,14 +127,30 @@ function inFlight(): number {
  * with no red run arriving. Its backoff is the probe schedule the breaker already keeps.
  */
 async function probeModel(probe: ModelProbe, summary: PollSummary): Promise<void> {
-  const maxTokens = modelProbeMaxTokens();
+  let maxTokens: number;
+  let timing: ReturnType<typeof probeTiming>;
+  try {
+    maxTokens = modelProbeMaxTokens();
+    timing = probeTiming();
+  } catch (error) {
+    // A bad setting must not fail the whole tick in the middle of an outage.
+    console.error("poll: model probe skipped", error);
+    summary.errors.push(`model probe: ${String((error as Error).message ?? error).slice(0, 200)}`);
+    return;
+  }
   if (maxTokens === 0) return;
   const outage = loadState().outage;
-  if (!outage) return;
-  const timing = probeTiming();
-  await updateState((s) => {
-    if (s.outage?.since === outage.since) probeSent(s.outage, MODEL_PROBE_ADDRESS, new Date(), timing);
+  // A rate limit depends on load: a tiny request gets through while real turns still would not.
+  if (!outage || !modelProbeMayClose(outage)) return;
+  const sent = await updateState((s) => {
+    if (s.outage?.since !== outage.since) return false;
+    // A run still out as the probe stays recorded as such.
+    const running = s.outage.probeAddress;
+    probeSent(s.outage, MODEL_PROBE_ADDRESS, new Date(), timing);
+    if (running && running !== MODEL_PROBE_ADDRESS) s.outage.probeAddress = running;
+    return true;
   });
+  if (!sent) return;
   console.log("poll: probing the model (no red run waiting)");
   const outcome = await probe(maxTokens);
   summary.modelProbe = outcome.ok ? "ok" : "failed";

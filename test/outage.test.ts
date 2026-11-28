@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   classify,
   FAILURES_TO_OPEN,
+  modelProbeMayClose,
   pollFinished,
   pollPlan,
   probeDelayMs,
@@ -156,4 +157,11 @@ test("with no outage the window is the plain lookback", () => {
   const plan = pollPlan(fresh(), at(5 * HOUR), cfg);
   assert.equal(plan.mode, "all");
   assert.equal(plan.since.toISOString(), at(3 * HOUR).toISOString());
+});
+
+test("a model probe may close any outage but one opened by rate limits", () => {
+  assert.equal(modelProbeMayClose({ failure: fail("MODEL_CALL_FAILED", 403) }), true);
+  assert.equal(modelProbeMayClose({ failure: fail("MODEL_CALL_FAILED", 503) }), true);
+  assert.equal(modelProbeMayClose({ failure: fail("MODEL_CALL_FAILED") }), true);
+  assert.equal(modelProbeMayClose({ failure: fail("MODEL_CALL_FAILED", 429) }), false);
 });

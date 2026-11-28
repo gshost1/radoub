@@ -135,7 +135,10 @@ export function applyModelProbe(state: State, outageSince: string, outcome: Mode
     if (closed) state.health.alertToClose = { outage: closed, until: now.toISOString() };
     return { closed };
   }
-  recordFailure(state, toFailure({ code: "MODEL_PROBE_FAILED", message: outcome.message }, outcome.status, now), now, timing);
+  const failure = toFailure({ code: "MODEL_PROBE_FAILED", message: outcome.message }, outcome.status, now);
+  recordFailure(state, failure, now, timing);
+  // A refusal about the request (a retired model id, a 400) still shows on the heartbeat.
+  state.health.lastModelError = failure;
   return {};
 }
 
