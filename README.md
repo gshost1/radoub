@@ -4,7 +4,7 @@ An unattended agent that fixes its owner's red CI runs, with a public record of 
 
 *Radoub* is the French word for repairing a ship's hull.
 
-**At a glance:** live on its owner's repositories, now on Claude Sonnet 5.5 with native Anthropic prompt caching. In an evaluation on 18 real past CI failures, an independent Claude agent graded all 18 handled right and none wrong, at $0.10 a case; one of the fixes was also rerun and passing in the sandbox ([evaluation](#evaluation-on-real-failures)). 18 fault scenarios pass, from kill -9 mid-push to a provider that answers 403 ([fault kit](#fault-kit)).
+**At a glance:** live on its owner's repositories, now on Claude Sonnet 5.5 with native Anthropic prompt caching. In an evaluation on 18 real past CI failures, an independent Claude agent graded all 18 handled right and none wrong, at $0.10 a case; one of the fixes was also rerun and passing in the sandbox ([evaluation](#evaluation-on-real-failures)). 19 fault scenarios pass, from kill -9 mid-push to a provider that answers 403 ([fault kit](#fault-kit)).
 
 ## What it does
 
@@ -43,6 +43,7 @@ flowchart TD
 - Run the failing commit in a sandbox container with CPU, memory and process limits. The container has no token and no key.
 - Push **one fix commit at a time to the branch that failed**, as a fast-forward.
 - Write issues in one report repository.
+- **Only with `RADOUB_RERUN_CANCELLED=1`** (off by default): rerun the failed jobs of a run, once per run attempt, when every failed job was cancelled or left no log (a lost runner). The host checks the jobs itself; never on the default branch, a tag or a dry run, and only for the run its session was started for. The rerun's result, read from GitHub, goes on the report and in the ledger. This needs the GitHub App permission `actions:write`, which a read-only install does not have; `npm run doctor` says whether each installation has it.
 
 ## What it refuses to do
 
@@ -77,7 +78,7 @@ Every scenario also checks three things: each run has exactly one report, no fix
 Writing the scenarios found two bugs in radoub itself, both fixed: a red run listed twice in one answer from GitHub was never dispatched, and a kill between the push and its record lost the fix.
 
 <!-- generated:faultkit:start -->
-18 of 18 scenarios pass, run 2026-11-28 on eve 1.4.0.
+19 of 19 scenarios pass, run 2026-11-28 on eve 1.4.0.
 
 | Scenario | Fault injected | Result | Checks passed |
 |---|---|---|---:|
@@ -96,6 +97,7 @@ Writing the scenarios found two bugs in radoub itself, both fixed: a red run lis
 | `slack-approve` | not a fault: the held fix of approval-unverified-approve, decided from Slack. Unsigned, forged and outsider clicks must change nothing | pass | 13/13 |
 | `ci-result-missing` | no CI run on the fix commit until long after the deadline; when it does finish, it was created before the poll's lookback window | pass | 11/11 |
 | `tag-push-report-only` | workflow_run.head_branch is a tag (v9.9.9), not a branch on the remote | pass | 7/7 |
+| `rerun-cancelled` | four red runs with no code error: a cancelled job; a job with no log (lost runner) whose rerun fails again; a cancelled job on the default branch; a cancelled job while the App lacks actions:write | pass | 14/14 |
 | `parallel-propose-push` | parallel tool calls: push_fix starts before propose_fix has recorded the patch (seen with claude-sonnet-5-5 on real runs) | pass | 11/11 |
 | `xnu-guest-dies` | the macOS guest is gone when the fix command runs (the helper answers 254) | pass | 11/11 |
 | `xnu-boot-fails` | the helper's start fails (the guest never answers SSH) | pass | 8/8 |
@@ -312,7 +314,7 @@ A run with a failing macOS job gets a macOS guest instead of the Linux sandbox, 
 
 ## Run it
 
-Requirements: Node 24, Docker, a GitHub App installed on the repositories to watch (read access to Actions and metadata, write access to contents and to issues of the report repository; no pull request permission), and a model: Anthropic directly (prompt caching on by itself), the Vercel AI Gateway, or any OpenAI-compatible endpoint.
+Requirements: Node 24, Docker, a GitHub App installed on the repositories to watch (read access to Actions and metadata, write access to contents and to issues of the report repository; no pull request permission; Actions write only if `RADOUB_RERUN_CANCELLED=1`), and a model: Anthropic directly (prompt caching on by itself), the Vercel AI Gateway, or any OpenAI-compatible endpoint.
 
 ```sh
 npm ci

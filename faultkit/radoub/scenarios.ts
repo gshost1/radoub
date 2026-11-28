@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { textOf, type ModelRequest, type Reply } from "../mock-model.ts";
+import { textOf, toolsCalled, type ModelRequest, type Reply, type Script } from "../mock-model.ts";
 import type { Scenario, ScenarioContext } from "../scenario.ts";
 import { SAMPLE_FIX_COMMAND } from "./fake-github.ts";
 import { startFakeGcp, type FakeGcp } from "./fake-gcp.ts";
@@ -313,6 +313,125 @@ const auth403 = scenario({
       [first, second].every((address) => world.reportsFor(address).length === 1 && world.reportsFor(address)[0]!.state === "closed"),
       world.ledger().map((l) => `${l.runId} ${l.outcome}`).join("; "),
     );
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+/**
+ * A model for a run whose jobs were cancelled or left no log: read the failure, ask for the rerun
+ * (twice at once, to test that only one goes out), then report no-fix.
+ */
+const rerunner: Script = (request) => {
+  const address = addressIn(request);
+  if (isCompactionRequest(request) || !address) return fixer(request);
+  const called = new Set(toolsCalled(request));
+  if (!called.has("get_failure")) return { toolCalls: [{ name: "get_failure", args: { run: address } }] };
+  if (!called.has("rerun_failed_jobs")) {
+    return { toolCalls: [{ name: "rerun_failed_jobs", args: { run: address } }, { name: "rerun_failed_jobs", args: { run: address } }] };
+  }
+  if (!called.has("write_report")) {
+    return {
+      toolCalls: [
+        {
+          name: "write_report",
+          args: { run: address, summary: "runner lost, no code error", diagnosis: "Every failed job was cancelled or left no log: the runner went away. No code or test error to diagnose.", verification: "no-fix" },
+        },
+      ],
+    };
+  }
+  return { text: "Done." };
+};
+
+const rerunCancelled = scenario({
+  name: "rerun-cancelled",
+  title: "Runs whose failed jobs were cancelled or left no log: radoub reruns them once",
+  fault: "four red runs with no code error: a cancelled job; a job with no log (lost runner) whose rerun fails again; a cancelled job on the default branch; a cancelled job while the App lacks actions:write",
+  asserts: [
+    "with RADOUB_RERUN_CANCELLED=1 the failed jobs are rerun once per run, even when asked twice at once",
+    "the rerun's result is read from GitHub and goes on the report (green closes it) and in the ledger",
+    "the attempt the rerun started is not investigated as a new failure",
+    "never on the default branch; a refused rerun (no actions:write) is not tried again and the report has no rerun",
+  ],
+  moreStubs: [{ what: "github-rerun", with: "the GitHub stand-in's rerun-failed-jobs: a new attempt that finishes at once" }],
+  timeoutMs: 300_000,
+  async run(ctx) {
+    const world = await createWorld(ctx, "rerun-cancelled", { env: { RADOUB_RERUN_CANCELLED: "1" }, script: () => rerunner });
+    const rerunPosts = (id: number) => world.gh.calls.filter((c) => c.method === "POST" && c.path.endsWith(`/actions/runs/${id}/rerun-failed-jobs`)).length;
+    const toolSaid = (address: string, text: string) =>
+      world.model.requests.some((r) => addressIn(r) === address && (r.body.messages ?? []).some((m) => m.role === "tool" && textOf(m).includes(text)));
+    /** Polls until the run's rerun result is on its report. */
+    const settled = (address: string) =>
+      world.waitFor("the rerun result on the report", async () => {
+        if (world.run(address)?.rerun?.reported) return true;
+        await world.poll();
+        return false;
+      });
+
+    // --- a cancelled job on a feature branch; the rerun passes ---
+    const a = world.gh.addFailedRun({ jobConclusion: "cancelled", log: "##[error]The operation was canceled." });
+    const addrA = world.address(a);
+    await world.poll();
+    await waitForReport(world, addrA);
+    await settled(addrA);
+    const runA = world.run(addrA);
+    ctx.check("asked twice at once, the failed jobs were rerun once", rerunPosts(a.id) === 1 && world.gh.reruns.filter((id) => id === a.id).length === 1, `${rerunPosts(a.id)} rerun request(s)`);
+    ctx.check("the second call was refused by the host, not by GitHub", toolSaid(addrA, "Already rerun once"));
+    const reportA = world.reportsFor(addrA)[0];
+    ctx.check(
+      "a green rerun closes the report, labelled rerun-green, with its line",
+      reportA?.state === "closed" && reportA.labels.includes("rerun-green") && reportA.labels.includes("no-fix") && /## Rerun\n[^\n]*attempt 2\.\n- Attempt 2 passed/.test(reportA.body),
+      `state ${reportA?.state}, labels ${reportA?.labels.join(",")}`,
+    );
+    const lastA = world.ledger().filter((l) => l.runId === a.id).at(-1) as ({ rerun?: { attempt: number; conclusion: string } } & { outcome: string }) | undefined;
+    ctx.check("the ledger records the rerun and its result", lastA?.rerun?.attempt === 2 && lastA.rerun.conclusion === "success" && lastA.outcome === "no-fix", JSON.stringify(lastA ?? null));
+    ctx.check("the state has the rerun's attempt and conclusion", runA?.rerun?.attempt === 2 && runA.rerun.conclusion === "success");
+
+    // --- a job with no log (lost runner); the rerun fails again ---
+    const d = world.gh.addFailedRunOnSecondBranch({ noLog: true, rerunConclusion: "failure", workflow_id: 78 });
+    const addrD = world.address(d);
+    await world.poll();
+    await waitForReport(world, addrD);
+    await settled(addrD);
+    await world.poll();
+    const reportD = world.reportsFor(addrD)[0];
+    ctx.check(
+      "a red rerun stays open, labelled rerun-red, with its line",
+      rerunPosts(d.id) === 1 && reportD?.state === "open" && reportD.labels.includes("rerun-red") && reportD.body.includes("- Attempt 2 ended `failure`"),
+      `${rerunPosts(d.id)} request(s), state ${reportD?.state}, labels ${reportD?.labels.join(",")}`,
+    );
+    ctx.check(
+      "the red attempt radoub's rerun started is not investigated as a new run",
+      world.run(`${world.gh.fullName}#${d.id}.2`) === undefined && world.run(`${world.gh.fullName}#${a.id}.2`) === undefined && world.reportsFor(`${world.gh.fullName}#${d.id}.2`).length === 0,
+      Object.keys(world.state().runs).join(", "),
+    );
+
+    // --- a cancelled job on the default branch: never rerun ---
+    const b = world.gh.addFailedRun({ head_branch: "main", jobConclusion: "cancelled", workflow_id: 79 });
+    const addrB = world.address(b);
+    await world.poll();
+    await waitForReport(world, addrB);
+    ctx.check(
+      "nothing is rerun on the default branch, and the model is told why",
+      rerunPosts(b.id) === 0 && world.run(addrB)?.reportOnly === true && !world.run(addrB)?.rerun && toolSaid(addrB, "report-only"),
+      `${rerunPosts(b.id)} request(s)`,
+    );
+
+    // --- the App lacks actions:write: refused once, not tried again ---
+    world.gh.rerunAllowed = false;
+    const c = world.gh.addFailedRun({ jobConclusion: "cancelled", workflow_id: 80 });
+    const addrC = world.address(c);
+    await world.poll();
+    await waitForReport(world, addrC);
+    await world.poll();
+    const runC = world.run(addrC);
+    const reportC = world.reportsFor(addrC)[0];
+    ctx.check(
+      "a refused rerun is asked for once, recorded, and the model is told about actions:write",
+      rerunPosts(c.id) === 1 && runC?.rerun?.error !== undefined && toolSaid(addrC, "actions:write"),
+      `${rerunPosts(c.id)} request(s), error ${runC?.rerun?.error}`,
+    );
+    ctx.check("its report has no rerun section", reportC !== undefined && !reportC.body.includes("## Rerun") && reportC.labels.includes("no-fix"), reportC?.labels.join(","));
+    ctx.check("nothing was pushed", world.fixCommits().length === 0);
     checkSharedInvariants(ctx, world);
   },
 });
@@ -891,6 +1010,7 @@ export const scenarios: Scenario[] = [
   slackApprove,
   ciResultMissing,
   tagPushReportOnly,
+  rerunCancelled,
   parallelProposePush,
   xnuGuestDies,
   xnuBootFails,

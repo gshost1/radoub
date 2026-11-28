@@ -70,6 +70,7 @@ export default defineTool({
       }
       const proposal = run.proposal;
       if (!proposal) throw new Error("No proposed fix. Call propose_fix first.");
+      if (run.rerun && !run.rerun.error) throw new Error("The failed jobs of this run were rerun: the failure was not about code. Push nothing; write the report.");
       if (run.fixShas.length >= MAX_FIX_ATTEMPTS) {
         throw new Error(`Already pushed ${run.fixShas.length} fixes for this run; report instead.`);
       }

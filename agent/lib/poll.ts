@@ -10,6 +10,7 @@ import { applyModelProbe, applyWatchdog, flush, killSwitchOn } from "./lifecycle
 import { notifyRun } from "./notify.ts";
 import { MODEL_PROBE_ADDRESS, modelProbeMayClose, pollFinished, pollPlan, probeSent, type PollPlan } from "./outage.ts";
 import { sendModelProbe, type ModelProbe } from "./probe.ts";
+import { rerunVerdict, settleRerun, waitingReruns } from "./rerun.ts";
 import { loadState, updateState } from "./state.ts";
 
 /** Delivers a message to the session at `address`, creating it if needed. */
@@ -115,6 +116,30 @@ async function checkWaitingFixes(
       await dispatch(item, () => releaseFollowup(item.address), summary.dispatched);
     }
   }
+}
+
+/** Asks GitHub about each rerun radoub started in `repository` that has no result yet. */
+async function checkReruns(token: string, repository: Repo, now: Date, deadlineMs: number, summary: PollSummary): Promise<boolean> {
+  let settled = false;
+  for (const run of waitingReruns(repository.full_name)) {
+    const rerun = run.rerun!;
+    let attempt: { status?: string; conclusion?: string | null; html_url?: string } | undefined;
+    try {
+      attempt = await raw(`GET`, `/repos/${run.repo}/actions/runs/${run.runId}/attempts/${rerun.attempt}`, token);
+    } catch (error) {
+      // Not there yet (404) is a wait; anything else too, until the deadline.
+      if (!String((error as Error).message).endsWith(": 404")) {
+        console.error("poll: looking up a rerun failed", run.address, error);
+        summary.errors.push(`rerun lookup ${run.address}`);
+      }
+    }
+    const verdict = rerunVerdict(rerun, attempt, now, deadlineMs);
+    if (verdict.kind === "done" && (await settleRerun(run.address, rerun.attempt, verdict, now))) {
+      console.log("poll: rerun settled", run.address, verdict.conclusion);
+      settled = true;
+    }
+  }
+  return settled;
 }
 
 /** Runs under investigation: dispatched, with no report and no outcome yet. */
@@ -286,6 +311,9 @@ async function tick(send: Send, probe: ModelProbe): Promise<PollSummary> {
         // CI results the listing above cannot see: long runs that started before the window, or
         // no run at all. Only once the model is up, like every other CI result.
         if (plan.mode === "all") await checkWaitingFixes(token, repository, now, config.ciDeadlineMs, bot, me, dispatch, summary);
+        // A rerun radoub started: GitHub alone decides it. Read on ticks that list this repository;
+        // while an outage holds (or a probe run takes the tick) it waits for the next such tick.
+        if (await checkReruns(token, repository, now, config.ciDeadlineMs, summary)) await flush();
       }
     }
   } catch (error) {

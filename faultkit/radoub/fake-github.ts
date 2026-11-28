@@ -28,6 +28,12 @@ export interface FakeRun {
   /** Log text of the failing job. */
   log?: string;
   runner?: string;
+  /** The failing job's conclusion, when not the run's own (a cancelled job in a failed run). */
+  jobConclusion?: string;
+  /** The failing job has no log (a lost runner): its log answers 404. */
+  noLog?: boolean;
+  /** What a rerun of the failed jobs ends as. Default: success. */
+  rerunConclusion?: string;
 }
 
 export interface FakeIssue {
@@ -60,6 +66,10 @@ export interface FakeGitHub {
   runs: FakeRun[];
   issues: FakeIssue[];
   calls: ApiCall[];
+  /** Whether a rerun request is allowed (the App has actions:write). Default: true. */
+  rerunAllowed: boolean;
+  /** Run ids whose failed jobs a rerun was accepted for, in order. */
+  reruns: number[];
   /** The commit on `branch` that has the failing test. */
   failingSha: string;
   branch: string;
@@ -164,6 +174,9 @@ export async function startFakeGitHub(dir: string, opts: { owner?: string; repo?
   writeFileSync(keyPath, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
 
   const runs: FakeRun[] = [];
+  /** Earlier attempts of a rerun run, by run id: what GitHub keeps per attempt. */
+  const attempts = new Map<number, FakeRun[]>();
+  const rerunState = { allowed: true, accepted: [] as number[] };
   const issues: FakeIssue[] = [];
   const calls: ApiCall[] = [];
   const stamp = (offsetMs = 0) => new Date(Date.now() + offsetMs).toISOString().replace(/\.\d+Z$/, "Z");
@@ -191,7 +204,9 @@ export async function startFakeGitHub(dir: string, opts: { owner?: string; repo?
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
   };
-  const publicRun = ({ log: _log, runner: _runner, ...run }: FakeRun) => run;
+  const publicRun = ({ log: _log, runner: _runner, jobConclusion: _job, noLog: _noLog, rerunConclusion: _rerun, ...run }: FakeRun) => run;
+  /** The run as it was at `attempt`. */
+  const atAttempt = (run: FakeRun, attempt: number) => (attempt === run.run_attempt ? run : attempts.get(run.id)?.find((a) => a.run_attempt === attempt));
 
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://fake");
@@ -238,20 +253,42 @@ export async function startFakeGitHub(dir: string, opts: { owner?: string; repo?
         const run = runs.find((r) => r.id === Number(m![1]));
         return run ? json(res, 200, { ...publicRun(run), repository }) : json(res, 404, { message: "Not Found" });
       }
-      if (method === "GET" && (m = path.match(/^\/repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/attempts\/\d+\/jobs$/))) {
+      if (method === "GET" && (m = path.match(/^\/repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/attempts\/(\d+)$/))) {
+        const found = runs.find((r) => r.id === Number(m![1]));
+        const run = found && atAttempt(found, Number(m[2]));
+        return run ? json(res, 200, { ...publicRun(run), html_url: `https://github.invalid/${fullName}/actions/runs/${run.id}/attempts/${run.run_attempt}` }) : json(res, 404, { message: "Not Found" });
+      }
+      if (method === "POST" && (m = path.match(/^\/repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/rerun-failed-jobs$/))) {
+        await readJson(req);
         const run = runs.find((r) => r.id === Number(m![1]));
+        if (!run) return json(res, 404, { message: "Not Found" });
+        if (!rerunState.allowed) return json(res, 403, { message: "Resource not accessible by integration" });
+        attempts.set(run.id, [...(attempts.get(run.id) ?? []), { ...run }]);
+        rerunState.accepted.push(run.id);
+        // The new attempt: the failed jobs ran again and finished at once.
+        run.run_attempt += 1;
+        run.conclusion = run.rerunConclusion ?? "success";
+        run.updated_at = stamp();
+        delete run.jobConclusion;
+        delete run.noLog;
+        res.writeHead(201);
+        return res.end();
+      }
+      if (method === "GET" && (m = path.match(/^\/repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/attempts\/(\d+)\/jobs$/))) {
+        const found = runs.find((r) => r.id === Number(m![1]));
+        const run = found && atAttempt(found, Number(m[2]));
         if (!run) return json(res, 404, { message: "Not Found" });
         return json(res, 200, {
           jobs: [
             {
               id: run.id * 10,
               name: "test",
-              conclusion: run.conclusion,
+              conclusion: run.jobConclusion ?? run.conclusion,
               labels: [run.runner ?? "ubuntu-latest"],
               html_url: `https://github.invalid/${fullName}/actions/runs/${run.id}/job/${run.id * 10}`,
               steps: [
                 { name: "Checkout", number: 1, conclusion: "success" },
-                { name: "Run bash test.sh", number: 2, conclusion: run.conclusion },
+                { name: "Run bash test.sh", number: 2, conclusion: run.jobConclusion ?? run.conclusion },
               ],
             },
           ],
@@ -259,6 +296,7 @@ export async function startFakeGitHub(dir: string, opts: { owner?: string; repo?
       }
       if (method === "GET" && (m = path.match(/^\/repos\/[^/]+\/[^/]+\/actions\/jobs\/(\d+)\/logs$/))) {
         const run = runs.find((r) => r.id * 10 === Number(m![1]));
+        if (run?.noLog) return json(res, 404, { message: "Not Found" });
         res.writeHead(200, { "content-type": "text/plain" });
         return res.end(run?.log ?? SAMPLE_LOG);
       }
@@ -334,6 +372,13 @@ export async function startFakeGitHub(dir: string, opts: { owner?: string; repo?
     runs,
     issues,
     calls,
+    get rerunAllowed() {
+      return rerunState.allowed;
+    },
+    set rerunAllowed(value: boolean) {
+      rerunState.allowed = value;
+    },
+    reruns: rerunState.accepted,
     failingSha,
     branch,
     secondBranch,

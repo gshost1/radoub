@@ -11,7 +11,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { appId, appPrivateKey, appSlug, botIdentity, github, owner, reportRepo, USER_AGENT, xnuConfig, type XnuConfig } from "../agent/lib/config.ts";
+import { appId, appPrivateKey, appSlug, botIdentity, github, owner, reportRepo, rerunCancelledEnabled, USER_AGENT, xnuConfig, type XnuConfig } from "../agent/lib/config.ts";
 import { parseModelConfig, requestHeaders, userAgent } from "../agent/lib/model.ts";
 import { sandboxLimits } from "../agent/lib/sandbox-limits.ts";
 import { boardConfig, boardHandle, type BoardConfig } from "../agent/lib/board.ts";
@@ -204,6 +204,34 @@ export async function checkBoard(env: Env, open: (cfg: BoardConfig) => { me(): P
 }
 
 /**
+ * Whether each installation of the App has actions:write, which RADOUB_RERUN_CANCELLED=1 needs to
+ * rerun failed jobs. Reads the permissions GitHub lists per installation; writes nothing.
+ */
+export function checkRerunPermission(env: Env, installations: { account?: { login?: string }; permissions?: Record<string, string> }[]): Check {
+  let enabled: boolean;
+  try {
+    enabled = rerunCancelledEnabled(env);
+  } catch (error) {
+    return { level: "FAIL", detail: (error as Error).message };
+  }
+  const name = (i: (typeof installations)[number]) => i.account?.login ?? "?";
+  const without = installations.filter((i) => i.permissions?.actions !== "write");
+  const withWrite = installations.filter((i) => i.permissions?.actions === "write");
+  if (enabled) {
+    if (installations.length === 0) return { level: "FAIL", detail: "RADOUB_RERUN_CANCELLED=1, but no App installation was readable to check actions:write" };
+    if (without.length) {
+      return {
+        level: "FAIL",
+        detail: `RADOUB_RERUN_CANCELLED=1 needs actions:write; installation(s) ${without.map((i) => `${name(i)} (actions:${i.permissions?.actions ?? "none"})`).join(", ")} lack it. Grant Actions: read and write in the App settings and accept it on the installation, or set RADOUB_RERUN_CANCELLED=0`,
+      };
+    }
+    return { level: "PASS", detail: `rerun of cancelled jobs on; actions:write present on ${withWrite.map(name).join(", ")}` };
+  }
+  if (withWrite.length) return { level: "WARN", detail: `actions:write granted on ${withWrite.map(name).join(", ")} but RADOUB_RERUN_CANCELLED is off: radoub then needs only actions:read` };
+  return { level: "PASS", detail: "rerun of cancelled jobs off (RADOUB_RERUN_CANCELLED=1 would need actions:write, not granted)" };
+}
+
+/**
  * Checks the optional macOS guests: the settings, the key files, and that the service account can
  * read the VM (one REST get). Never starts the VM and never connects to it.
  */
@@ -316,7 +344,9 @@ async function runDoctor(env: Env): Promise<number> {
         }
 
         const instRes = await fetch(`${ghApiUrl}/app/installations`, { headers, signal: AbortSignal.timeout(15_000) });
-        const insts = instRes.ok ? ((await instRes.json()) as { id: number; account?: { login?: string } }[]) : [];
+        const insts = instRes.ok ? ((await instRes.json()) as { id: number; account?: { login?: string }; permissions?: Record<string, string> }[]) : [];
+        const rerunCheck = checkRerunPermission(env, insts);
+        report(rerunCheck.level, "github-rerun", rerunCheck.detail);
         const repos: string[] = [];
         for (const inst of insts) {
           const tokRes = await fetch(`${ghApiUrl}/app/installations/${inst.id}/access_tokens`, { method: "POST", headers, signal: AbortSignal.timeout(15_000) });

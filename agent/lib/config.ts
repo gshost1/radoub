@@ -130,6 +130,18 @@ export function probeTiming(env: Env = process.env): { baseMs: number; maxMs: nu
 }
 
 /**
+ * Whether radoub may rerun the failed jobs of a run that has only cancelled jobs or jobs with no
+ * log (a lost runner). Off unless RADOUB_RERUN_CANCELLED=1: it needs the GitHub App permission
+ * actions:write, which a read-only install does not have (`npm run doctor` says which it has).
+ */
+export function rerunCancelledEnabled(env: Env = process.env): boolean {
+  const raw = env.RADOUB_RERUN_CANCELLED?.trim();
+  if (!raw || raw === "0") return false;
+  if (raw === "1") return true;
+  throw new Error("RADOUB_RERUN_CANCELLED must be 0 or 1.");
+}
+
+/**
  * The most output tokens of one model probe (an outage probe sent when no red run is waiting).
  * 0 turns model probes off: then an outage stays open until a red run can be the probe.
  */

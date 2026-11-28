@@ -98,6 +98,11 @@ RADOUB_MODEL=
 #RADOUB_PROBE_MAX_TOKENS=16
 # The most runs under investigation at once. Further red runs wait for the next poll.
 #RADOUB_MAX_IN_FLIGHT=3
+# Rerun the failed jobs, once, of a run whose failed jobs were all cancelled or left no log (a lost
+# runner), instead of only suggesting it. Needs the GitHub App permission actions:write (Actions:
+# read and write); `npm run doctor` says whether the installation has it. Never on the default
+# branch, a tag, or a dry run.
+#RADOUB_RERUN_CANCELLED=0
 # A dispatched run with no report after this long gets a host-written error report.
 #RADOUB_RUN_DEADLINE_MINUTES=180
 # A pushed fix with no CI result of the failed workflow after this long is reported as
