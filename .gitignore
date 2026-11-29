@@ -7,3 +7,4 @@ node_modules/
 /state/
 /faultkit/out/
 .DS_Store
+CLAUDE.local.md

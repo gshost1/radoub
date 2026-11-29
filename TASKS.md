@@ -126,7 +126,7 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
   `deploy/settings.example`. Not deployed yet.
 - Live service switched to native Anthropic `claude-sonnet-5-5`, effort medium (2026-11-27). Doctor 9/9.
 - First Sonnet 5.5 dry runs on real failures (2026-11-27, 9 runs on Keysreallysafe, agent-desktop,
-  tabref, etiage): 5 diagnoses right with a good patch, 3 correct `no-fix` on cancelled or flaky macOS
+  tabref, a private repo): 5 diagnoses right with a good patch, 3 correct `no-fix` on cancelled or flaky macOS
   jobs, 1 plausible patch on a tag release. Prompt cache, measured from eve's usage events: 86 % of
   input read from cache on a 622k-token run ($0.30 instead of $1.28), 65 % on a short one.
 - Audit of those runs found three issues, fixed in PR 15: a tag push (`v0.2.0`) was treated as a
