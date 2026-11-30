@@ -8,7 +8,7 @@ decision="${2:?approve or deny}"
 patch="${3:?patch id: the start of the patch SHA-256, as shown in the report}"
 note="${4:-}"
 state="${RADOUB_STATE_DIR:?set RADOUB_STATE_DIR to the state directory of the agent}"
-port="${RADOUB_PORT:-3100}"
+port="${PORT:-${RADOUB_PORT:-3100}}"
 body=$(RUN="$run" DECISION="$decision" PATCH="$patch" NOTE="$note" node -e '
   const out = { run: process.env.RUN, decision: process.env.DECISION, patch: process.env.PATCH };
   if (process.env.NOTE) out.note = process.env.NOTE;

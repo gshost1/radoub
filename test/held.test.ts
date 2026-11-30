@@ -219,6 +219,17 @@ test("held refuses bad input and a missing token before sending anything; the po
   viaRadoubPort.deps.env = { RADOUB_PORT: "3100", RADOUB_STATE_DIR: STATE };
   assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], viaRadoubPort.deps), 0);
   assert.equal(viaRadoubPort.calls[0]!.url, "http://127.0.0.1:3100/ci/approve");
+  for (const bad of ["abc", "70000", "0", " "]) {
+    const c = cli(202);
+    c.deps.env.PORT = bad;
+    assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], c.deps), bad === " " ? 0 : 2, `PORT=${bad}`);
+    if (bad !== " ") assert.equal(c.calls.length, 0);
+    else assert.equal(c.calls[0]!.url, "http://127.0.0.1:3100/ci/approve", "blank PORT falls back to the default");
+  }
+  const listDefault = cli(200);
+  delete listDefault.deps.env.PORT;
+  await held(["list"], listDefault.deps);
+  assert.equal(listDefault.calls[0]!.url, "http://127.0.0.1:3100/ci/status");
   const slow = cli(202);
   slow.deps.fetch = (async () => {
     throw Object.assign(new Error("aborted"), { name: "TimeoutError" });
