@@ -4,7 +4,7 @@
 //   npm run held -- approve '<owner/repo#run.attempt>' <patch> [--note "for the model"]
 //   npm run held -- deny    '<owner/repo#run.attempt>' <patch> [--note "why"]
 //
-// It talks to the running service on 127.0.0.1 (PORT, default 3000) and sends the operator token
+// It talks to the running service on 127.0.0.1 (PORT or RADOUB_PORT, required) and sends the operator token
 // from <RADOUB_STATE_DIR>/operator-token, so only a user who can read that file can decide. The
 // decision goes through POST /ci/approve, the same route and checks as a Slack click: the patch
 // must be the held one, and a held fix takes one answer. Never prints the token.
@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 
 import { stateDir } from "../agent/lib/config.ts";
 import { operatorUrl, postDecision } from "../agent/lib/decide.ts";
-import { parseEnvFile } from "./doctor.ts";
+import { nonEmpty, parseEnvFile } from "./doctor.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -53,11 +53,18 @@ export async function held(argv: string[], deps: HeldDeps): Promise<number> {
         return 2;
       }
       if (args[i] === "--note") note = value;
-      else Object.assign(env, parseEnvFile(readFileSync(resolve(value), "utf8")));
+      else Object.assign(env, nonEmpty(parseEnvFile(readFileSync(resolve(value), "utf8"))));
       args.splice(i, 2);
       i--;
     }
   }
+  // The service's port, as its unit sets it. No default: a guess could hand the token to another local listener.
+  const port = env.PORT?.trim() || env.RADOUB_PORT?.trim();
+  if (!port || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+    deps.err("Set PORT (or RADOUB_PORT) to the port radoub.service listens on.");
+    return 2;
+  }
+  env.PORT = port;
   const [command, run, patch, ...rest] = args;
   if (command === "list" && args.length === 1) return list(env, deps);
   if ((command !== "approve" && command !== "deny") || !run || !patch || rest.length) {

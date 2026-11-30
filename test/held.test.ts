@@ -99,12 +99,26 @@ test("an answer the session refused drops the claim, so it can be decided again;
   assert.equal(loadState().runs[ADDRESS]!.approval!.decidedBy, undefined);
   fail = false;
   assert.equal((await decideHeld({ run: ADDRESS, decision: "approve", patch: PATCH.slice(0, 12) }, respond)).status, 202);
-  // A claim whose answer never settled (the process died) is retaken after the TTL, not before.
-  const soon = new Date(Date.now() + CLAIM_TTL_MS - 5_000);
+  // An answer the session took is final, even if it settles long after (an outage, a queued turn).
   const later = new Date(Date.now() + CLAIM_TTL_MS + 5_000);
-  assert.equal((await decideHeld({ run: ADDRESS, decision: "approve", patch: PATCH.slice(0, 12) }, respond, soon)).status, 409);
-  assert.equal((await decideHeld({ run: ADDRESS, decision: "approve", patch: PATCH.slice(0, 12) }, respond, later)).status, 202);
-  assert.equal(answers.length, 3);
+  assert.equal((await decideHeld({ run: ADDRESS, decision: "deny", patch: PATCH.slice(0, 12) }, respond, later)).status, 409);
+  assert.equal(answers.length, 2);
+});
+
+test("a claim whose answer never returned (the process died mid-answer) is retaken after the TTL, not before", async () => {
+  await hold("int-5");
+  const claimedAt = new Date().toISOString();
+  await updateState((s) => {
+    s.runs[ADDRESS]!.approval!.claimedAt = claimedAt;
+    s.runs[ADDRESS]!.approval!.decidedBy = "U0FIRST";
+  });
+  const s = session(false);
+  const soon = new Date(Date.parse(claimedAt) + CLAIM_TTL_MS - 5_000);
+  const later = new Date(Date.parse(claimedAt) + CLAIM_TTL_MS + 5_000);
+  assert.equal((await decideHeld({ run: ADDRESS, decision: "approve", patch: PATCH.slice(0, 12), by: "cli-x" }, s.respond, soon)).status, 409);
+  assert.equal((await decideHeld({ run: ADDRESS, decision: "approve", patch: PATCH.slice(0, 12), by: "cli-x" }, s.respond, later)).status, 202);
+  assert.equal(s.answers.length, 1);
+  assert.equal(loadState().runs[ADDRESS]!.approval!.decidedBy, "U0FIRST", "the first decider stays recorded");
 });
 
 test("the operator routes: loopback only, and only with the token", () => {
@@ -131,7 +145,7 @@ function cli(status: number, body: unknown = {}, token: string | Error = "secret
   const out: string[] = [];
   const err: string[] = [];
   const deps = {
-    env: { PORT: "3100", RADOUB_STATE_DIR: STATE },
+    env: { PORT: "3100", RADOUB_STATE_DIR: STATE } as Record<string, string | undefined>,
     fetch: (async (url: string, init?: RequestInit) => {
       calls.push({ url, init });
       return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
@@ -188,8 +202,22 @@ test("held refuses bad input and a missing token before sending anything; the po
   assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], noToken.deps), 1);
   assert.equal(noToken.calls.length, 0);
   assert.match(noToken.err[0]!, /EACCES/);
+  const noPort = cli(202);
+  delete noPort.deps.env.PORT;
+  assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], noPort.deps), 2, "no port guessed: the token goes nowhere");
+  assert.equal(noPort.calls.length, 0);
+  const viaRadoubPort = cli(202);
+  viaRadoubPort.deps.env = { RADOUB_PORT: "3100", RADOUB_STATE_DIR: STATE };
+  assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], viaRadoubPort.deps), 0);
+  assert.equal(viaRadoubPort.calls[0]!.url, "http://127.0.0.1:3100/ci/approve");
+  const slow = cli(202);
+  slow.deps.fetch = (async () => {
+    throw Object.assign(new Error("aborted"), { name: "TimeoutError" });
+  }) as typeof fetch;
+  assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], slow.deps), 1);
+  assert.match(slow.err[0]!, /may or may not have been taken/);
   const evil = cli(202);
   evil.deps.env.PORT = "80@evil.example";
-  await held(["approve", ADDRESS, "c".repeat(12)], evil.deps);
-  assert.equal(evil.calls[0]!.url, "http://127.0.0.1:3000/ci/approve");
+  assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], evil.deps), 2);
+  assert.equal(evil.calls.length, 0);
 });

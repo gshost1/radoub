@@ -24,7 +24,7 @@ radoub is an unattended agent, built on [eve](https://eve.dev), that fixes its o
 | `npm test` | Every change. |
 | `npm run typecheck` | Every change. |
 | `npm run readme:check` | Every change; fails if a generated README table is stale. `npm run readme` regenerates them. |
-| `npm run build:stub` then `npm run faultkit` | After any change under `agent/` (the kit runs the built server). `-- --only <name>` runs one scenario; a full run rewrites `faultkit/results.json`, then run `npm run readme`. |
+| `npm run build:stub` then `npm run faultkit` | After any change under `agent/` (the kit runs the built server). Every run rewrites `faultkit/results.json`; commit it only from a full run (then `npm run readme`), never from `-- --only <name>`. |
 | `npm run doctor -- --env <settings file>` | Before starting or deploying: checks settings, key modes, GitHub App, model, sandbox. Spends no tokens. |
 | `npm run build` / `npm run build:vercel` | Docker sandbox / Vercel Sandbox build. `RADOUB_SANDBOX` must be the same at build time and run time. |
 | `npm run held -- list\|approve\|deny` | Decide a held fix on the agent host without Slack (see README). |

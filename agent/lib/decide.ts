@@ -59,15 +59,19 @@ export async function decideHeld(input: unknown, respond: (address: string, answ
   const by = typeof body.by === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(body.by) ? body.by : undefined;
   const interactionId = run.approval.interactionId;
   const claimedAt = now.toISOString();
+  // undefined: refused; otherwise whether this call recorded the decider (so a rollback removes only its own).
   const claimed = await updateState((s) => {
     const a = s.runs[address]?.approval;
-    if (a?.interactionId !== interactionId) return false;
-    if (a.claimedAt && now.getTime() - Date.parse(a.claimedAt) < CLAIM_TTL_MS) return false;
+    if (a?.interactionId !== interactionId) return undefined;
+    // An answer the session took is final, however long it takes to settle.
+    if (a.answeredAt) return undefined;
+    // A claim whose answer never returned (the process died mid-answer) may be taken again after the TTL.
+    if (a.claimedAt && now.getTime() - Date.parse(a.claimedAt) < CLAIM_TTL_MS) return undefined;
     a.claimedAt = claimedAt;
     // The first decider is recorded; a later caller does not overwrite it.
-    if (by) a.decidedBy = by;
-    else delete a.decidedBy;
-    return true;
+    const named = Boolean(by && !a.decidedBy);
+    if (named) a.decidedBy = by;
+    return { named };
   });
   if (!claimed) return new Response("already decided: this held fix has an answer", { status: 409 });
   const answer: Answer = { interactionId, optionId: decision, ...(note ? { text: note.slice(0, 500) } : {}) };
@@ -79,11 +83,15 @@ export async function decideHeld(input: unknown, respond: (address: string, answ
       const a = s.runs[address]?.approval;
       if (a?.interactionId === interactionId && a.claimedAt === claimedAt) {
         delete a.claimedAt;
-        delete a.decidedBy;
+        if (claimed.named && a.decidedBy === by) delete a.decidedBy;
       }
     });
     return new Response("the session did not accept the answer", { status: 409 });
   }
+  await updateState((s) => {
+    const a = s.runs[address]?.approval;
+    if (a?.interactionId === interactionId) a.answeredAt = new Date().toISOString();
+  });
   console.error("operator decision", address, decision, by ?? "");
   return Response.json({ run: address, decision }, { status: 202 });
 }
@@ -104,12 +112,22 @@ export async function postDecision(
   fetchImpl: typeof fetch = fetch,
   env: Env = process.env,
 ): Promise<{ ok: boolean; status: number; message: string }> {
-  const response = await fetchImpl(operatorUrl(env), {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify(request),
-    signal: AbortSignal.timeout(15_000),
-  });
+  let response: Response;
+  try {
+    response = await fetchImpl(operatorUrl(env), {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (error) {
+    const timedOut = (error as Error).name === "TimeoutError" || (error as Error).name === "AbortError";
+    return {
+      ok: false,
+      status: 0,
+      message: timedOut ? "No answer within 15 s: the decision may or may not have been taken. Check the held list or /ci/status before trying again." : `radoub is not answering on loopback (${(error as Error).message}).`,
+    };
+  }
   const status = response.status;
   if (status === 202) return { ok: true, status, message: request.decision === "approve" ? "Approved. radoub pushes the fix now." : "Denied. radoub pushes nothing and writes its report." };
   const why = (await response.text().catch(() => "")).slice(0, 200);
