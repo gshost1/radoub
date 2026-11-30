@@ -3,15 +3,14 @@
 //   POST /ci/poll     run one poll tick now
 //   POST /ci/dry-run  start an evaluation run on a past failure (pushes nothing, writes no issue)
 //   POST /ci/approve  approve or deny a fix that is held for a person
-// eve listens on loopback only. The POST routes also need the token in <state dir>/operator-token
+// eve listens on loopback only, and the POST routes refuse proxied requests. They also need the token in <state dir>/operator-token
 // (mode 0600) and are rate limited. A dry run gets the same scope checks as a live run, because
 // the run is read back from GitHub, not taken from the request.
-import { timingSafeEqual } from "node:crypto";
-
 import { defineChannel, GET, POST } from "eve/channels";
 
 import { botLogin, isRepoName, owner } from "../lib/config.ts";
 import type { WorkflowRunEvent } from "../lib/filter.ts";
+import { decideHeld, fromLoopback, tokenMatches } from "../lib/decide.ts";
 import { gh } from "../lib/github.ts";
 import { dryRunIntake, rememberSession } from "../lib/intake.ts";
 import { flush, killSwitchOn, onCompleted, onFailed, toFailure } from "../lib/lifecycle.ts";
@@ -29,9 +28,9 @@ const postTimes: number[] = [];
 
 /** Checks the bearer token and the rate limit. Returns the refusal, or null to go on. */
 function refuse(request: Request): Response | null {
-  const expected = Buffer.from(`Bearer ${operatorToken()}`);
-  const given = Buffer.from(request.headers.get("authorization") ?? "");
-  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return new Response("unauthorized", { status: 401 });
+  // eve listens on loopback; a request that came through a proxy or tunnel is refused all the same.
+  if (!fromLoopback(request)) return new Response("loopback only", { status: 403 });
+  if (!tokenMatches(request, operatorToken())) return new Response("unauthorized", { status: 401 });
   const now = Date.now();
   while (postTimes.length && postTimes[0]! < now - 3_600_000) postTimes.shift();
   if (postTimes.length >= POSTS_PER_HOUR) return new Response("rate limited", { status: 429 });
@@ -139,51 +138,15 @@ export default defineChannel<undefined, void, { address: string }>({
     POST("/ci/approve", async (request, { from }) => {
       const refused = refuse(request);
       if (refused) return refused;
-      let input: { run?: unknown; decision?: unknown; note?: unknown; patch?: unknown; by?: unknown };
+      let input: unknown;
       try {
-        input = (await request.json()) as typeof input;
+        input = await request.json();
       } catch {
         return new Response("bad json", { status: 400 });
       }
-      const { run: address, decision, note } = input;
-      if (typeof address !== "string" || (decision !== "approve" && decision !== "deny") || (note !== undefined && typeof note !== "string")) {
-        return new Response("need run, decision (approve or deny), optional note", { status: 400 });
-      }
-      const run = loadState().runs[address];
-      if (!run?.approval) return new Response("no fix is held for that run", { status: 404 });
-      // The decision names the patch it is for, as shown in the report.
-      const { patch } = input;
-      const held = run.approval.patchSha256 ?? "";
-      if (typeof patch !== "string" || patch.length < 12 || !held.startsWith(patch.toLowerCase())) {
-        return new Response("need patch: the start of the held patch's SHA-256, as shown in the report", { status: 409 });
-      }
-      // Who decided, as the caller names them (the Slack route passes the clicker's user id).
-      const by = typeof input.by === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(input.by) ? input.by : undefined;
-      // The first decider is recorded; a later click on the same request does not overwrite it.
-      const interactionId = run.approval.interactionId;
-      const named = by
-        ? await updateState((s) => {
-            const r = s.runs[address];
-            if (r?.approval?.interactionId !== interactionId || r.approval.decidedBy) return false;
-            r.approval.decidedBy = by;
-            return true;
-          })
-        : false;
-      const answer = { interactionId: run.approval.interactionId, optionId: decision, ...(note ? { text: note.slice(0, 500) } : {}) };
-      try {
+      return decideHeld(input, async (address, answer) => {
         await from(address).respond([answer], { auth: OPERATOR_AUTH });
-      } catch (error) {
-        console.error("approval answer failed", address, error);
-        if (named) {
-          await updateState((s) => {
-            const r = s.runs[address];
-            if (r?.approval?.interactionId === interactionId && r.approval.decidedBy === by) delete r.approval.decidedBy;
-          });
-        }
-        return new Response("the session did not accept the answer", { status: 409 });
-      }
-      console.error("operator decision", address, decision, by ?? "");
-      return Response.json({ run: address, decision }, { status: 202 });
+      });
     }),
   ],
   async receive({ message, target, auth }, { from }) {
