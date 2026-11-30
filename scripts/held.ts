@@ -4,7 +4,7 @@
 //   npm run held -- approve '<owner/repo#run.attempt>' <patch> [--note "for the model"]
 //   npm run held -- deny    '<owner/repo#run.attempt>' <patch> [--note "why"]
 //
-// It talks to the running service on 127.0.0.1 (PORT or RADOUB_PORT, required) and sends the operator token
+// It talks to the running service on 127.0.0.1 (PORT or RADOUB_PORT, default 3100) and sends the operator token
 // from <RADOUB_STATE_DIR>/operator-token, so only a user who can read that file can decide. The
 // decision goes through POST /ci/approve, the same route and checks as a Slack click: the patch
 // must be the held one, and a held fix takes one answer. Never prints the token.
@@ -28,6 +28,7 @@ export interface HeldDeps {
   user: () => string;
 }
 
+const DEFAULT_PORT = "3100";
 const USAGE = "Usage: npm run held -- list | approve <run> <patch> [--note text] | deny <run> <patch> [--note text]  [--env <settings file>]";
 
 export function readOperatorToken(env: Env): string {
@@ -58,10 +59,10 @@ export async function held(argv: string[], deps: HeldDeps): Promise<number> {
       i--;
     }
   }
-  // The service's port, as its unit sets it. No default: a guess could hand the token to another local listener.
-  const port = env.PORT?.trim() || env.RADOUB_PORT?.trim();
-  if (!port || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
-    deps.err("Set PORT (or RADOUB_PORT) to the port radoub.service listens on.");
+  // The service's port: PORT, else RADOUB_PORT, else 3100 (the live service's port, as in deploy/approve.sh). Always a loopback address.
+  const port = env.PORT?.trim() || env.RADOUB_PORT?.trim() || DEFAULT_PORT;
+  if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+    deps.err("PORT (or RADOUB_PORT) must be a port number: the one radoub.service listens on (default 3100).");
     return 2;
   }
   env.PORT = port;
@@ -96,7 +97,7 @@ async function list(env: Env, deps: HeldDeps): Promise<number> {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     body = (await res.json()) as typeof body;
   } catch (error) {
-    deps.err(`radoub is not answering at ${url} (${(error as Error).message}). Is the service running, and PORT set to its port?`);
+    deps.err(`radoub is not answering at ${url} (${(error as Error).message}). Is the service running, and is PORT (default 3100) its port?`);
     return 1;
   }
   const entries = body.runs?.heldForApproval ?? [];

@@ -192,7 +192,7 @@ test("held approve/deny posts the Slack buttons' request to loopback, with the t
   assert.match(refused.err[0]!, /HTTP 401/);
 });
 
-test("held refuses bad input and a missing token before sending anything; the port can't redirect it off loopback", async () => {
+test("held refuses bad input and a missing token before sending anything; the port defaults to 3100 and can't redirect it off loopback", async () => {
   for (const argv of [[], ["approve"], ["approve", ADDRESS], ["approve", ADDRESS, "xyz"], ["approve", ADDRESS, "c".repeat(12), "extra"], ["list", "x"], ["push", ADDRESS, "c".repeat(12)]]) {
     const c = cli(202);
     assert.equal(await held(argv, c.deps), 2, argv.join(" "));
@@ -204,8 +204,17 @@ test("held refuses bad input and a missing token before sending anything; the po
   assert.match(noToken.err[0]!, /EACCES/);
   const noPort = cli(202);
   delete noPort.deps.env.PORT;
-  assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], noPort.deps), 2, "no port guessed: the token goes nowhere");
-  assert.equal(noPort.calls.length, 0);
+  assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], noPort.deps), 0, "no port set: the default 3100, on loopback");
+  assert.equal(noPort.calls[0]!.url, "http://127.0.0.1:3100/ci/approve");
+  const emptyPorts = cli(202);
+  emptyPorts.deps.env.PORT = "";
+  emptyPorts.deps.env.RADOUB_PORT = "";
+  assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], emptyPorts.deps), 0);
+  assert.equal(emptyPorts.calls[0]!.url, "http://127.0.0.1:3100/ci/approve");
+  const override = cli(202);
+  override.deps.env = { PORT: "4200", RADOUB_PORT: "4300", RADOUB_STATE_DIR: STATE };
+  assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], override.deps), 0);
+  assert.equal(override.calls[0]!.url, "http://127.0.0.1:4200/ci/approve", "PORT wins over RADOUB_PORT");
   const viaRadoubPort = cli(202);
   viaRadoubPort.deps.env = { RADOUB_PORT: "3100", RADOUB_STATE_DIR: STATE };
   assert.equal(await held(["approve", ADDRESS, "c".repeat(12)], viaRadoubPort.deps), 0);

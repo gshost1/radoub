@@ -340,7 +340,7 @@ Every setting is an environment variable. `deploy/settings.example` lists them a
 On the agent host, as the agent's user (it reads `<state dir>/operator-token`):
 
 ```sh
-export RADOUB_STATE_DIR=<state dir> PORT=<service port>
+export RADOUB_STATE_DIR=<state dir>   # and PORT=<service port> (or RADOUB_PORT) if it is not 3100
 npm run held -- list                                       # held runs and their patch ids
 npm run held -- approve '<owner/repo#run.attempt>' <patch> [--note "for the model"]
 npm run held -- deny    '<owner/repo#run.attempt>' <patch> [--note "why"]
