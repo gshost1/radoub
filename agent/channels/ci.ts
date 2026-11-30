@@ -27,7 +27,7 @@ const POSTS_PER_HOUR = 60;
 const postTimes: number[] = [];
 
 /** Checks the bearer token and the rate limit. Returns the refusal, or null to go on. */
-function refuse(request: Request): Response | null {
+export function refuse(request: Request): Response | null {
   // eve listens on loopback; a request that came through a proxy or tunnel is refused all the same.
   if (!fromLoopback(request)) return new Response("loopback only", { status: 403 });
   if (!tokenMatches(request, operatorToken())) return new Response("unauthorized", { status: 401 });

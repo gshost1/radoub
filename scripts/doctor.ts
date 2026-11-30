@@ -437,7 +437,12 @@ async function runDoctor(env: Env): Promise<number> {
   const boardCheck = await checkBoard(env);
   report(boardCheck.level, "board", boardCheck.detail);
 
-  // 8. Build output
+  // 8. Operator token: what the /ci/* POST routes, the Slack buttons and `npm run held` send.
+  const tokenPath = resolve(env.RADOUB_STATE_DIR?.trim() || "state", "operator-token");
+  if (!existsSync(tokenPath)) report("WARN", "operator-token", `${tokenPath} not found: the service writes it (mode 0600) on first start. Set RADOUB_STATE_DIR to the service's state directory to check that one`);
+  else checkKeyMode("operator-token", "RADOUB_STATE_DIR", tokenPath);
+
+  // 9. Build output
   const built = existsSync(resolve(".output", "server"));
   if (built) report("PASS", "build", ".output/server exists (remember RADOUB_SANDBOX must match build time and run time)");
   else report("WARN", "build", ".output/server not found; run `npm run build` (Docker) or `npm run build:vercel` (Vercel)");
