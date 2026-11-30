@@ -2,17 +2,20 @@
 // its own invariant and then the three shared ones.
 //
 // ALL OF THESE RUN AGAINST STUBS: no Docker, no real GitHub, no real model. See STUBS in world.ts.
+import { execFile } from "node:child_process";
+import { request } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { textOf, toolsCalled, type ModelRequest, type Reply, type Script } from "../mock-model.ts";
 import type { Scenario, ScenarioContext } from "../scenario.ts";
 import { SAMPLE_FIX_COMMAND } from "./fake-github.ts";
 import { startFakeGcp, type FakeGcp } from "./fake-gcp.ts";
 import { startFakeSlack } from "./fake-slack.ts";
-import { addressIn, checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, SESSION_HEADER, STUBS, waitForReport, type World } from "./world.ts";
+import { addressIn, checkSharedInvariants, createWorld, fixer, isCompactionRequest, nextTool, PROJECT_DIR, SESSION_HEADER, STUBS, waitForReport, type World } from "./world.ts";
 
 const SHARED = ["one report per run", "no fix pushed twice", "every dispatched run reached an outcome"];
 
@@ -732,6 +735,67 @@ const slackApprove = scenario({
   },
 });
 
+const cliApprove = scenario({
+  name: "cli-approve",
+  title: "a held fix decided with `npm run held`, without Slack; a double approve pushes once",
+  fault: "not a fault: the held fix of approval-unverified-approve, decided from a shell on the host. A proxied or tokenless request and a second approve must change nothing",
+  asserts: [
+    "`held list` names the held run and its patch",
+    "a request through a proxy (forwarding headers, another Host) or without the token decides nothing",
+    "two approves sent at once push the held patch exactly once, and the second is told it was already decided",
+  ],
+  async run(ctx) {
+    const world = await createWorld(ctx, "cli-approve");
+    world.model.setScript(withArgs("propose_fix", (args) => ({ ...args, verification: "unverified-macos" })));
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    const held = await waitForHold(world, address);
+    const port = new URL(world.agent.url).port;
+    const cli = (...args: string[]) =>
+      promisify(execFile)(process.execPath, ["--experimental-strip-types", join(PROJECT_DIR, "scripts", "held.ts"), ...args], {
+        env: { PATH: process.env.PATH ?? "", PORT: port, RADOUB_STATE_DIR: world.stateDir },
+        timeout: 60_000,
+      }).then(
+        (r) => ({ code: 0, out: r.stdout + r.stderr }),
+        (e: { code?: number; stdout?: string; stderr?: string }) => ({ code: e.code ?? -1, out: (e.stdout ?? "") + (e.stderr ?? "") }),
+      );
+    const patch = held.approval!.patchSha256!.slice(0, 12);
+    const listed = await cli("list");
+    ctx.check("held list names the run and its patch", listed.code === 0 && listed.out.includes(address) && listed.out.includes(patch), listed.out.slice(0, 300));
+
+    const token = readFileSync(join(world.stateDir, "operator-token"), "utf8").trim();
+    const body = JSON.stringify({ run: address, decision: "approve", patch });
+    // node:http, not fetch: fetch sets Host from the URL whatever the caller asks.
+    const send = (headers: Record<string, string>) =>
+      new Promise<number>((done, fail) => {
+        const req = request(`${world.agent.url}/ci/approve`, { method: "POST", headers: { "content-type": "application/json", ...headers }, timeout: 30_000 }, (res) => {
+          res.resume();
+          res.on("end", () => done(res.statusCode ?? 0));
+        });
+        req.on("error", fail);
+        req.end(body);
+      });
+    const proxied = await send({ authorization: `Bearer ${token}`, "x-forwarded-for": "203.0.113.9" });
+    const tunnel = await send({ authorization: `Bearer ${token}`, host: "radoub.example.dev" });
+    const tokenless = await send({});
+    ctx.check("proxied and tokenless requests are refused", proxied === 403 && tunnel === 403 && tokenless === 401, `proxied ${proxied}, other host ${tunnel}, no token ${tokenless}`);
+    ctx.check("still nothing pushed after the refused requests", world.gh.remoteTip() === world.gh.failingSha && world.run(address)?.approval !== undefined);
+
+    const [a, b] = await Promise.all([cli("approve", address, patch), cli("approve", address, patch)]);
+    const codes = [a.code, b.code].sort();
+    ctx.check("one approve is taken, the other is refused", codes[0] === 0 && codes[1] === 1 && /Approved/.test(a.code === 0 ? a.out : b.out), `exit ${a.code}: ${a.out.trim()} | exit ${b.code}: ${b.out.trim()}`);
+    await waitForReport(world, address);
+    const run = world.run(address);
+    ctx.check("the fix was pushed once, after the approval", run?.fixShas.length === 1 && world.fixCommits().length === 1 && world.gh.remoteFile("sum.sh").includes("$1 + $2"));
+    const replay = await cli("approve", address, patch);
+    await new Promise((done) => setTimeout(done, 1_500));
+    ctx.check("an approve after the decision is refused and pushes nothing more", replay.code === 1 && world.fixCommits().length === 1, replay.out.trim());
+    const denyAfter = await cli("deny", address, patch);
+    ctx.check("a decided fix cannot be denied afterwards", denyAfter.code === 1 && world.fixCommits().length === 1, denyAfter.out.trim());
+    checkSharedInvariants(ctx, world);
+  },
+});
+
 /** A script that sends propose_fix, push_fix and write_report in one step, as a model may. */
 function allAtOnce(base: (request: ModelRequest) => Reply) {
   return (request: ModelRequest): Reply => {
@@ -1008,6 +1072,7 @@ export const scenarios: Scenario[] = [
   approvalHoldApprove,
   approvalHoldDeny,
   slackApprove,
+  cliApprove,
   ciResultMissing,
   tagPushReportOnly,
   rerunCancelled,

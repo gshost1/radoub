@@ -332,7 +332,20 @@ Every setting is an environment variable. `deploy/settings.example` lists them a
 | `faultkit/` | Mock model, process control, scenarios |
 | `test/` | Unit tests for everything in `agent/lib/` |
 | `deploy/` | Host setup, service unit, settings template |
-| `scripts/` | README table generator, Docker limits check |
+| `scripts/` | Doctor, README table generator, `held` CLI, Docker limits check |
+
+### Deciding a held fix without Slack
+
+On the agent host, as the agent's user (it reads `<state dir>/operator-token`):
+
+```sh
+export RADOUB_STATE_DIR=<state dir> PORT=<service port>
+npm run held -- list                                       # held runs and their patch ids
+npm run held -- approve '<owner/repo#run.attempt>' <patch> [--note "for the model"]
+npm run held -- deny    '<owner/repo#run.attempt>' <patch> [--note "why"]
+```
+
+It does what the Slack buttons do, through the same route: `POST /ci/approve` on 127.0.0.1 with the operator token, compared in constant time. The route refuses requests that came through a proxy or tunnel (forwarding headers, or a Host that is not loopback). The patch must be the held one, and a held fix takes one answer: a second approve or a later deny is refused, so a fix is never pushed twice. Coding agents other than Claude: see [AGENTS.md](AGENTS.md).
 
 ## Limits
 
