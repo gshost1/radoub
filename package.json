@@ -17,6 +17,7 @@
     "build:stub": "RADOUB_SANDBOX=local-stub RADOUB_TEST_MODE=1 eve build",
     "build:vercel": "RADOUB_SANDBOX=vercel eve build",
     "doctor": "node --experimental-strip-types scripts/doctor.ts",
+    "held": "node --experimental-strip-types scripts/held.ts",
     "faultkit": "node --experimental-strip-types faultkit/radoub/run.ts",
     "grade:live": "node --experimental-strip-types scripts/grade-live.ts",
     "readme": "node --experimental-strip-types scripts/readme.ts",

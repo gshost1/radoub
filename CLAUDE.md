@@ -1,5 +1,7 @@
 # radoub
 
+For layout, commands and the hard rules, read [AGENTS.md](AGENTS.md). This file adds only how merging and deploying work here.
+
 ## Merging
 Agents on the VPS don't merge PRs (a managed policy blocks `gh pr merge` there). Open the PR, then hand it to the merge host with T3 `delegate_task` (its environment ID is in the untracked `CLAUDE.local.md`). The agent there checks the gates before a squash merge: CI green on the head SHA, code review done and its findings fixed, not a draft, rebased on main. Then it deletes the branch.
 

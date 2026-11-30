@@ -201,7 +201,7 @@ radoub can also keep each run as a thread on your team's [Vercel Board](https://
 2. Set `RADOUB_BOARD_CHANNEL=radoub` and `RADOUB_BOARD_TOKEN_PATH`; the team defaults to `RADOUB_VERCEL_TEAM_ID`. The first post creates the channel.
 3. Restart and run `npm run doctor`: it checks who the token writes as, without posting.
 
-The board is a window: radoub reads nothing back from it, and a held fix is still approved in Slack or with `deploy/approve.sh`.
+The board is a window: radoub reads nothing back from it, and a held fix is still approved in Slack or with `npm run held` (or `deploy/approve.sh`).
 
 ---
 
@@ -210,6 +210,6 @@ The board is a window: radoub reads nothing back from it, and a held fix is stil
 - **Heartbeat:** `curl -s http://127.0.0.1:<port>/ci/status`
 - **Manual poll:** `printf 'header = "authorization: Bearer %s"\n' "$(cat "$RADOUB_STATE_DIR/operator-token")" | curl -fsS --config - -X POST http://127.0.0.1:<port>/ci/poll`
 - **Dry-run a past failure** (pushes nothing, opens no issue): `POST /ci/dry-run` with `{"repo":"<owner>/<repo>","runId":123456}`
-- **Approve or deny a held fix:** the buttons in Slack, or `RADOUB_STATE_DIR=<state-dir> deploy/approve.sh '<owner/repo#run.attempt>' approve|deny <patch-id>`
+- **Approve or deny a held fix:** the buttons in Slack, or on the host `export RADOUB_STATE_DIR=<state-dir> PORT=<port>`, then `npm run held -- list` and `npm run held -- approve|deny '<owner/repo#run.attempt>' <patch-id>` (`deploy/approve.sh` does the same)
 - **Grade the live record:** `npm run grade:live -- --env ~/.config/radoub/radoub.env`, then `npm run readme`. It grades each ledger run once CI has gone green after it (a rerun, the owner's commit, or radoub's fix) with `claude-sonnet-5-5` on the service's Anthropic key (or `RADOUB_GRADER_API_KEY_PATH` when the service is not on the Anthropic provider), appends to `records/live-grades.json`, stops before `--max-usd` (default 1) would be passed, and lists the runs not settled yet. `--dry` finds the answer keys and calls no model.
 - **Emergency stop:** `touch $RADOUB_STATE_DIR/STOP` *(remove the file to resume)*

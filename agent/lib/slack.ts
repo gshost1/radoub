@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 
 import { github, reportRepo } from "./config.ts";
+import { postDecision } from "./decide.ts";
 import type { Outage } from "./outage.ts";
 import type { RunEvent } from "./notify.ts";
 import { serial } from "./serial.ts";
@@ -322,11 +323,7 @@ export function parseHeldClick(value: string | undefined): HeldClick | null {
   }
 }
 
-/** The operator route on loopback, where eve listens. */
-export function operatorUrl(env: Env = process.env): string {
-  const port = Number(env.PORT);
-  return `http://127.0.0.1:${Number.isInteger(port) && port > 0 && port < 65536 ? port : 3000}/ci/approve`;
-}
+export { operatorUrl } from "./decide.ts";
 
 /**
  * Hands a Slack click to /ci/approve, with the operator token, as the given Slack user. Returns
@@ -340,17 +337,9 @@ export async function decideFromSlack(
   fetchImpl: typeof fetch = fetch,
   env: Env = process.env,
 ): Promise<{ ok: boolean; message: string }> {
-  const response = await fetchImpl(operatorUrl(env), {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${operatorToken}` },
-    body: JSON.stringify({ run: click.run, decision, patch: click.patch, by: slackUser, note: `${decision === "approve" ? "Approved" : "Denied"} in Slack by ${slackUser}` }),
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (response.status === 202) return { ok: true, message: decision === "approve" ? "Approved. radoub pushes the fix now." : "Denied. radoub pushes nothing and writes its report." };
-  const why = (await response.text().catch(() => "")).slice(0, 200);
-  if (response.status === 404) return { ok: false, message: "Nothing is held for that run any more (already decided, or the run ended)." };
-  if (response.status === 409) return { ok: false, message: `Not taken: ${why || "the held patch changed"}. Look at the newest card for this run.` };
-  return { ok: false, message: `Not taken (HTTP ${response.status}${why ? `: ${why}` : ""}).` };
+  const note = `${decision === "approve" ? "Approved" : "Denied"} in Slack by ${slackUser}`;
+  const { ok, message } = await postDecision({ run: click.run, decision, patch: click.patch, by: slackUser, note }, operatorToken, fetchImpl, env);
+  return { ok, message };
 }
 
 /** A run's notice, as Slack shows it. Never throws. */

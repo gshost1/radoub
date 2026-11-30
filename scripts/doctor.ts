@@ -22,6 +22,11 @@ import { computeVm, type Vm } from "../agent/lib/sandbox-xnu.ts";
 type Env = Record<string, string | undefined>;
 type Level = "PASS" | "WARN" | "FAIL";
 
+/** The settings an env file sets to something: an empty `KEY=` leaves what the shell set. */
+export function nonEmpty(settings: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(settings).filter(([, v]) => v.trim() !== ""));
+}
+
 export function parseEnvFile(text: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const rawLine of text.split(/\r?\n/)) {
@@ -437,7 +442,12 @@ async function runDoctor(env: Env): Promise<number> {
   const boardCheck = await checkBoard(env);
   report(boardCheck.level, "board", boardCheck.detail);
 
-  // 8. Build output
+  // 8. Operator token: what the /ci/* POST routes, the Slack buttons and `npm run held` send.
+  const tokenPath = resolve(env.RADOUB_STATE_DIR?.trim() || "state", "operator-token");
+  if (!existsSync(tokenPath)) report("WARN", "operator-token", `${tokenPath} not found: the service writes it (mode 0600) on first start. Set RADOUB_STATE_DIR to the state directory radoub.service uses (its unit sets it) to check that one`);
+  else checkKeyMode("operator-token", "RADOUB_STATE_DIR", tokenPath);
+
+  // 9. Build output
   const built = existsSync(resolve(".output", "server"));
   if (built) report("PASS", "build", ".output/server exists (remember RADOUB_SANDBOX must match build time and run time)");
   else report("WARN", "build", ".output/server not found; run `npm run build` (Docker) or `npm run build:vercel` (Vercel)");
@@ -464,7 +474,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const env: Env = { ...process.env };
   if (envFile) {
     const abs = resolve(envFile);
-    Object.assign(env, parseEnvFile(readFileSync(abs, "utf8")));
+    Object.assign(env, nonEmpty(parseEnvFile(readFileSync(abs, "utf8"))));
   }
   runDoctor(env).then(
     (code) => process.exit(code),
