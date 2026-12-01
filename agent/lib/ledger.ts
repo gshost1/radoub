@@ -34,6 +34,8 @@ export interface LedgerLine {
   model?: string;
   /** What the run's tokens cost at list prices, from `model`; absent when radoub has no price for the model. */
   costUsd?: number;
+  /** Settled on the host without a model session (lib/triage.ts). */
+  hostTriaged?: true;
   /** radoub reran the failed jobs (cancelled or no log): the attempt it started and GitHub's conclusion. */
   rerun?: { attempt: number; conclusion: string };
 }
@@ -73,6 +75,7 @@ export function ledgerLine(run: RunRecord, outcome: Outcome, now: Date, code?: s
     tokens: { input: 0, output: 0, ...run.tokens },
     fixes: run.fixShas.length,
     ...(run.model ? { model: run.model } : {}),
+    ...(run.hostTriaged ? { hostTriaged: true as const } : {}),
     ...(run.rerun?.conclusion ? { rerun: { attempt: run.rerun.attempt, conclusion: run.rerun.conclusion } } : {}),
   };
 }

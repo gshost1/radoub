@@ -95,6 +95,7 @@ export interface PollSummary {
   mode: string;
   dispatched: string[];
   restarted: string[];
+  triaged?: string[];
   errors: string[];
   modelProbe?: "ok" | "failed";
 }

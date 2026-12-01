@@ -81,8 +81,8 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [ ] Gate jobs ("all green") are still counted as failing tests in one partial-fix report
 
 ## M. Dec 8 push (plan from 2026-12-01)
-- [x] Host-checked fixes: `propose_fix` takes `testCommand`; the host reruns it without the fix (must fail), with it (must pass), and with only the test changes (must not pass). It only lowers the model's claim; the report shows the rerun (`lib/witness.ts`, faultkit `host-rerun-*`)
-- [ ] No model session for runs whose failed jobs are all cancelled or log-less (0 tokens instead of about 34k)
+- [x] Host-checked fixes (PR 32): `propose_fix` takes `testCommand`; the host reruns it without the fix (must fail), with it (must pass), and with only the test changes (must not pass). It only lowers the model's claim; the report shows the rerun (`lib/witness.ts`, faultkit `host-rerun-*`)
+- [x] No model session for runs whose failed jobs are all cancelled with only GitHub's cancel lines, or log-less: the host reruns (when allowed) and writes the no-fix report, label `host-triaged`, 0 tokens (`lib/triage.ts`, faultkit `host-triage-no-model`). A job cancelled at its time limit still goes to the model
 - [ ] Hostile-model scenarios in faultkit (`.github/` or `.gitattributes` smuggling, patch changed after approval, made-up run id)
 - [ ] Rerun the Swift eval on main after the above, about $2 (same item as in L)
 - [ ] Static results page (numbers, the 18 cases, one kill -9 timeline); publishing is the owner's call
