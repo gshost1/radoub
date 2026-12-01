@@ -48,6 +48,7 @@ export interface RunState {
   notABranch?: boolean;
   issueNumber?: number;
   fixShas: string[];
+  proposal?: { verification: string; reasons: string[]; patchSha256: string };
   dryRun?: boolean;
   sessionId?: string;
   modelRetries?: number;
@@ -168,7 +169,7 @@ const STEPS: { tool: string; args: (address: string) => Record<string, unknown> 
   { tool: "bash", args: () => ({ command: `cd repo && ${SAMPLE_FIX_COMMAND}` }) },
   {
     tool: "propose_fix",
-    args: (run) => ({ run, message: "Fix sum: add instead of subtract\n\nThe rework subtracted the second argument.", verification: "verified-locally" }),
+    args: (run) => ({ run, message: "Fix sum: add instead of subtract\n\nThe rework subtracted the second argument.", verification: "verified-locally", testCommand: "bash test.sh" }),
   },
   { tool: "push_fix", args: (run) => ({ run }) },
   {

@@ -8,6 +8,7 @@ import type { FixRecord } from "./filter.ts";
 import type { History } from "./history.ts";
 import type { Outcome } from "./ledger.ts";
 import type { Failure, Health, Outage } from "./outage.ts";
+import type { Witness } from "./witness.ts";
 
 export interface RerunRecord {
   at: string;
@@ -102,6 +103,10 @@ export interface RunRecord {
     shown?: string;
     at: string;
   };
+  /** The verification the host recorded for the latest proposal: the model's claim, lowered when the host rerun did not bear it out. */
+  hostVerification?: string;
+  /** The host's own rerun of the latest proposal's test command (lib/witness.ts). */
+  witness?: Witness;
   /** When push_fix last ran to an end (pushed, saved, refused or failed), or a person decided. */
   pushTriedAt?: string;
   /** The open approval request for the proposed fix, while the turn waits on a person. */

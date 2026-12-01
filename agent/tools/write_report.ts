@@ -1,7 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 
-import { effectiveVerification } from "../lib/guards.ts";
+import { effectiveVerification, VERIFIED } from "../lib/guards.ts";
 import { settleOutcome } from "../lib/ledger.ts";
 import { reportBody, reportLabels, reportTitle, VERIFICATION, type Verification } from "../lib/report.ts";
 import { upsertRunReport } from "../lib/reports.ts";
@@ -52,7 +52,10 @@ export default defineTool({
         );
       }
       // The report says where a rerun happened: a macOS guest's is verified-macos-hosted.
-      const verification = effectiveVerification(claimed, run.sandbox) as Verification;
+      let verification = effectiveVerification(claimed, run.sandbox) as Verification;
+      // A report cannot claim more than the host recorded for the fix: a rerun that did not show
+      // fail-before, pass-after makes the fix unverified whatever the model writes here.
+      if (VERIFIED.has(verification) && run.hostVerification && !VERIFIED.has(run.hostVerification)) verification = "unverified";
       const title = reportTitle(run, summary);
       const body = reportBody(run, { diagnosis, verification, verificationNotes, failingTests });
       const labels = reportLabels(run, verification, flake, failingTests);

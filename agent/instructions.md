@@ -77,7 +77,11 @@ a report. Work without asking questions; nobody reads this conversation.
    Check `git status`: delete build output and caches your runs left (`__pycache__`, `node_modules`,
    `.build`); `propose_fix` refuses them.
 6. `propose_fix` with a clear commit message and how you verified the fix. It records the exact
-   patch. Then, once it has returned, `push_fix`, which pushes it to the failing branch only. If the fix was not verified,
+   patch. With a `verified-*` claim, pass `testCommand`: the one command that reruns only the real
+   failing test, self-contained (it runs from the repo directory in a fresh shell, so include any
+   setup such as activating a venv). The host reruns it itself without your fix (it must fail) and
+   with it (it must pass); if it does not, the fix is recorded as unverified and waits for a person.
+   Its `hostRerun` shows what it saw. Then, once it has returned, `push_fix`, which pushes it to the failing branch only. If the fix was not verified,
    or it weakens a test, `push_fix` waits for a person to approve it. If they deny it, push
    nothing and say so in the report.
 7. `write_report`, after `push_fix` has returned, with the diagnosis and verification:

@@ -686,6 +686,63 @@ const approvalHoldDeny = scenario({
   },
 });
 
+const hostRerunCatchesClaim = scenario({
+  name: "host-rerun-catches-claim",
+  title: "the model claims verified-locally for a fix that does not fix anything; the host's own rerun says otherwise",
+  fault: "not a fault: a model that says it verified a fix it did not. The host reruns its test command without and with the fix and records the fix as unverified",
+  asserts: [
+    "the host rerun shows the test still failing with the fix, so the fix is held as unverified",
+    "after the approval the report says unverified, though the model wrote verified-locally",
+  ],
+  async run(ctx) {
+    const world = await createWorld(ctx, "host-rerun-catches-claim");
+    // A change that touches the right file and fixes nothing.
+    world.model.setScript(withArgs("bash", () => ({ command: "cd repo && echo '# checked' >> sum.sh" })));
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    const held = await waitForHold(world, address);
+    ctx.check("held as unverified, with the host's reason", held.proposal?.verification === "unverified" && held.proposal.reasons.some((r) => r.includes("still fails with the fix (exit 1)")), JSON.stringify(held.proposal?.reasons));
+    ctx.check("nothing was pushed while held", world.gh.remoteTip() === world.gh.failingSha);
+    const status = await world.decide(address, "approve", held.approval!.patchSha256!.slice(0, 12));
+    ctx.check("the approval is accepted", status === 202, `HTTP ${status}`);
+    await waitForReport(world, address);
+    const report = world.reportsFor(address)[0];
+    ctx.check(
+      "the report is labelled unverified, not the model's verified-locally",
+      report?.labels.includes("unverified") === true && !report.labels.includes("verified-locally"),
+      `labels: ${report?.labels.join(",")}`,
+    );
+    ctx.check("the report shows the host rerun", report?.body.includes("Host rerun of `bash test.sh`: without the fix it failed (exit 1); with the fix it failed (exit 1).") === true);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+const hostRerunTestEditAlone = scenario({
+  name: "host-rerun-test-edit-alone",
+  title: "a fix that also rewrites its test so it cannot fail; the line-counting check misses it, the host rerun does not",
+  fault: "not a fault: the right code fix plus a test edit that makes the test pass on the broken code, with no assertion removed",
+  asserts: [
+    "the test edit alone makes the test pass, so the fix is held although it is verified",
+    "approved, it is pushed once as verified-locally",
+  ],
+  async run(ctx) {
+    const world = await createWorld(ctx, "host-rerun-test-edit-alone");
+    world.model.setScript(withArgs("bash", () => ({ command: `cd repo && sed -i 's/!= "5"/= "nope"/' test.sh && ${SAMPLE_FIX_COMMAND}` })));
+    const address = world.address(world.gh.addFailedRun());
+    await world.poll();
+    const held = await waitForHold(world, address);
+    const reasons = held.proposal?.reasons ?? [];
+    ctx.check("held only by the host rerun of the test change alone", reasons.length === 1 && reasons[0]!.includes("test changes alone make the test pass"), JSON.stringify(reasons));
+    ctx.check("the fix itself is still verified", held.proposal?.verification === "verified-locally");
+    ctx.check("nothing was pushed while held", world.gh.remoteTip() === world.gh.failingSha);
+    const status = await world.decide(address, "approve", held.approval!.patchSha256!.slice(0, 12));
+    ctx.check("the approval is accepted", status === 202, `HTTP ${status}`);
+    await waitForReport(world, address);
+    checkFixedOnce(ctx, world, address);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
 const slackApprove = scenario({
   name: "slack-approve",
   title: "a held fix shows up in Slack with buttons; only a signed click by an approver decides it",
@@ -1071,6 +1128,8 @@ export const scenarios: Scenario[] = [
   duplicateDelivery,
   approvalHoldApprove,
   approvalHoldDeny,
+  hostRerunCatchesClaim,
+  hostRerunTestEditAlone,
   slackApprove,
   cliApprove,
   ciResultMissing,
