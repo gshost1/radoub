@@ -1,6 +1,7 @@
 // Builds report issue text. Pure, so it is unit-tested.
 import { github } from "./config.ts";
-import type { RerunRecord, RunRecord } from "./state.ts";
+import { recordedFix, type RerunRecord, type RunRecord } from "./state.ts";
+import { witnessLines } from "./witness.ts";
 
 export const VERIFICATION = {
   "verified-locally": "Verified: the real failing test failed before the fix and passes after it, in a Linux container.",
@@ -92,6 +93,7 @@ export function reportBody(
     "",
     "## Verification",
     VERIFICATION[input.verification],
+    ...(input.verification === "no-fix" ? [] : witnessLines(recordedFix(run)?.witness).map(defang)),
     input.verificationNotes ? defang(input.verificationNotes.trim()) : "",
     "",
     "## CI on the fix",

@@ -78,7 +78,7 @@ Every scenario also checks three things: each run has exactly one report, no fix
 Writing the scenarios found two bugs in radoub itself, both fixed: a red run listed twice in one answer from GitHub was never dispatched, and a kill between the push and its record lost the fix.
 
 <!-- generated:faultkit:start -->
-20 of 20 scenarios pass, run 2026-11-30 on eve 1.4.0.
+22 of 22 scenarios pass, run 2026-12-01 on eve 1.4.0.
 
 | Scenario | Fault injected | Result | Checks passed |
 |---|---|---|---:|
@@ -94,6 +94,8 @@ Writing the scenarios found two bugs in radoub itself, both fixed: a red run lis
 | `duplicate-delivery` | the run is listed twice in one GitHub answer, two polls run at the same moment, a later poll sees it again, and so does a poll after a restart | pass | 10/10 |
 | `approval-unverified-approve` | not a fault: the model has a fix it could not rerun (a macOS job). The guardrail must hold it until the operator approves that patch | pass | 11/11 |
 | `approval-weakened-test-deny` | not a fault: the model 'fixes' the red run by making the test unable to fail and calls it verified. The guardrail must hold it, and a denial must stick | pass | 9/9 |
+| `host-rerun-catches-claim` | not a fault: a model that says it verified a fix it did not. The host reruns its test command without and with the fix and records the fix as unverified | pass | 8/8 |
+| `host-rerun-test-edit-alone` | not a fault: the right code fix plus a test edit that makes the test pass on the broken code, with no assertion removed | pass | 10/10 |
 | `slack-approve` | not a fault: the held fix of approval-unverified-approve, decided from Slack. Unsigned, forged and outsider clicks must change nothing | pass | 13/13 |
 | `cli-approve` | not a fault: the held fix of approval-unverified-approve, decided from a shell on the host. A proxied or tokenless request and a second approve must change nothing | pass | 10/10 |
 | `ci-result-missing` | no CI run on the fix commit until long after the deadline; when it does finish, it was created before the poll's lookback window | pass | 11/11 |

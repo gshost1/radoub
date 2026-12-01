@@ -80,6 +80,13 @@ Status of the radoub build. v1 = A to F, H, I done, G as far as it gets (due Sun
 - [ ] Rerun the Swift eval on main (flake rules and macOS guest together), about $2
 - [ ] Gate jobs ("all green") are still counted as failing tests in one partial-fix report
 
+## M. Dec 8 push (plan from 2026-12-01)
+- [x] Host-checked fixes: `propose_fix` takes `testCommand`; the host reruns it without the fix (must fail), with it (must pass), and with only the test changes (must not pass). It only lowers the model's claim; the report shows the rerun (`lib/witness.ts`, faultkit `host-rerun-*`)
+- [ ] No model session for runs whose failed jobs are all cancelled or log-less (0 tokens instead of about 34k)
+- [ ] Hostile-model scenarios in faultkit (`.github/` or `.gitattributes` smuggling, patch changed after approval, made-up run id)
+- [ ] Rerun the Swift eval on main after the above, about $2 (same item as in L)
+- [ ] Static results page (numbers, the 18 cases, one kill -9 timeline); publishing is the owner's call
+
 ## Found
 
 - eve 1.4.0 needs `ai` `^7.0.172`, published Nov 13. No release that satisfies it is two weeks old

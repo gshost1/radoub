@@ -120,6 +120,7 @@ export default defineTool({
         r.lastPushedSha = sha;
         r.firstPushAt ??= new Date().toISOString();
         r.lastPushAt = new Date().toISOString();
+        r.pushedFix = { verification: proposal.verification, ...(proposal.witness ? { witness: proposal.witness } : {}) };
         delete r.ciMissing;
         delete r.proposal;
         delete r.approval;
