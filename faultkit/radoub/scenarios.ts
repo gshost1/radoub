@@ -371,7 +371,8 @@ const rerunCancelled = scenario({
       });
 
     // --- a cancelled job on a feature branch; the rerun passes ---
-    const a = world.gh.addFailedRun({ jobConclusion: "cancelled", log: "##[error]The operation was canceled." });
+    // An error above the cancel line: the host cannot settle it, so the model sees it and asks.
+    const a = world.gh.addFailedRun({ jobConclusion: "cancelled", log: "npm ERR! network request failed: ECONNRESET\n##[error]The operation was canceled." });
     const addrA = world.address(a);
     await world.poll();
     await waitForReport(world, addrA);
@@ -389,7 +390,7 @@ const rerunCancelled = scenario({
     ctx.check("the ledger records the rerun and its result", lastA?.rerun?.attempt === 2 && lastA.rerun.conclusion === "success" && lastA.outcome === "no-fix", JSON.stringify(lastA ?? null));
     ctx.check("the state has the rerun's attempt and conclusion", runA?.rerun?.attempt === 2 && runA.rerun.conclusion === "success");
 
-    // --- a job with no log (lost runner); the rerun fails again ---
+    // --- a job with no log (lost runner); the rerun fails again. Settled on the host (host-triage-no-model). ---
     const d = world.gh.addFailedRunOnSecondBranch({ noLog: true, rerunConclusion: "failure", workflow_id: 78 });
     const addrD = world.address(d);
     await world.poll();
@@ -438,6 +439,56 @@ const rerunCancelled = scenario({
     checkSharedInvariants(ctx, world);
   },
 });
+
+const hostTriageNoModel = scenario({
+  name: "host-triage-no-model",
+  title: "a red run whose failed job was cancelled with nothing in its log is settled on the host, with no model session",
+  fault: "a lost runner: the only failed job is cancelled and its log holds only GitHub's cancel line. Next to it, a job cancelled at its time limit, which may be a hang",
+  asserts: [
+    "the cancelled run never reaches the model: no session, 0 tokens in the ledger",
+    "the host reruns it once and writes the no-fix report, labelled host-triaged; the green rerun closes it",
+    "a job cancelled at its time limit still goes to the model",
+  ],
+  moreStubs: [{ what: "github-rerun", with: "the GitHub stand-in's rerun-failed-jobs: a new attempt that finishes at once" }],
+  async run(ctx) {
+    const world = await createWorld(ctx, "host-triage-no-model", { env: { RADOUB_RERUN_CANCELLED: "1" } });
+    const lost = world.gh.addFailedRun({ jobConclusion: "cancelled", log: "Run npm test\n##[error]The runner has received a shutdown signal.\n##[error]The operation was canceled." });
+    const address = world.address(lost);
+    const summary = await world.poll();
+    ctx.check("the poll settled it on the host and dispatched nothing", summary.triaged?.includes(address) === true && !summary.dispatched.includes(address), JSON.stringify(summary));
+    const run = await waitForReport(world, address);
+    ctx.check("the model never saw the run", !world.model.requests.some((r) => addressIn(r) === address) && run.sessionId === undefined);
+    const report = world.reportsFor(address)[0];
+    ctx.check(
+      "one no-fix report, labelled host-triaged, saying so",
+      report?.labels.includes("no-fix") === true && report.labels.includes("host-triaged") && report.body.includes("without a model session (0 tokens)"),
+      report?.labels.join(","),
+    );
+    const posts = world.gh.calls.filter((c) => c.method === "POST" && c.path.endsWith(`/actions/runs/${lost.id}/rerun-failed-jobs`)).length;
+    ctx.check("the failed jobs were rerun once", posts === 1, `${posts} request(s)`);
+    await world.waitFor("the rerun result on the report", async () => {
+      if (world.run(address)?.rerun?.reported) return true;
+      await world.poll();
+      return false;
+    });
+    ctx.check("the green rerun closes the report", world.reportsFor(address)[0]?.state === "closed");
+    const line = world.ledger().filter((l) => l.runId === lost.id).at(-1) as (LedgerLineSeen & { outcome: string }) | undefined;
+    ctx.check(
+      "the ledger has it as no-fix, host-triaged, 0 tokens, 0 turns, and no model",
+      line?.outcome === "no-fix" && line.hostTriaged === true && line.tokens?.input === 0 && line.tokens.output === 0 && line.turns === 0 && line.model === undefined,
+      JSON.stringify(line ?? null),
+    );
+
+    const hung = world.gh.addFailedRun({ jobConclusion: "cancelled", workflow_id: 81, log: "Run npm test\n##[error]The job running on runner r1 has exceeded the maximum execution time of 30 minutes." });
+    const hungAddress = world.address(hung);
+    const second = await world.poll();
+    ctx.check("a job cancelled at its time limit goes to the model", second.dispatched.includes(hungAddress) && !second.triaged?.includes(hungAddress), JSON.stringify(second));
+    await waitForReport(world, hungAddress);
+    checkSharedInvariants(ctx, world);
+  },
+});
+
+type LedgerLineSeen = { hostTriaged?: boolean; tokens?: { input: number; output: number }; turns?: number; model?: string };
 
 /** Polls each time the outage's next probe is due, until `done`. Polling earlier only spends the operator budget. */
 async function pollProbesUntil(world: World, what: string, done: () => boolean, timeoutMs = 240_000): Promise<number> {
@@ -1135,6 +1186,7 @@ export const scenarios: Scenario[] = [
   ciResultMissing,
   tagPushReportOnly,
   rerunCancelled,
+  hostTriageNoModel,
   parallelProposePush,
   xnuGuestDies,
   xnuBootFails,

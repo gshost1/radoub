@@ -80,6 +80,8 @@ export interface RunRecord {
   /** The model wrote its report (as opposed to a host-written error report). */
   reported?: boolean;
   verification?: string;
+  /** The host settled the run without a model session: its failed jobs had nothing to diagnose (lib/triage.ts). */
+  hostTriaged?: boolean;
   /** The model reported the failure as a flake, with evidence. */
   flake?: boolean;
   /** The latest CI result on one of our fix commits. Written by the host from GitHub's answer, never from the model. */

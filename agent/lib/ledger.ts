@@ -34,6 +34,8 @@ export interface LedgerLine {
   model?: string;
   /** What the run's tokens cost at list prices, from `model`; absent when radoub has no price for the model. */
   costUsd?: number;
+  /** Settled on the host without a model session (lib/triage.ts). */
+  hostTriaged?: true;
   /** radoub reran the failed jobs (cancelled or no log): the attempt it started and GitHub's conclusion. */
   rerun?: { attempt: number; conclusion: string };
 }
@@ -73,6 +75,7 @@ export function ledgerLine(run: RunRecord, outcome: Outcome, now: Date, code?: s
     tokens: { input: 0, output: 0, ...run.tokens },
     fixes: run.fixShas.length,
     ...(run.model ? { model: run.model } : {}),
+    ...(run.hostTriaged ? { hostTriaged: true as const } : {}),
     ...(run.rerun?.conclusion ? { rerun: { attempt: run.rerun.attempt, conclusion: run.rerun.conclusion } } : {}),
   };
 }
@@ -83,7 +86,8 @@ export function ledgerPath(): string {
 
 export function appendLedger(line: LedgerLine): void {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  const model = line.model ?? process.env.RADOUB_MODEL?.trim();
+  // A run the host settled had no model; the configured one is not its model.
+  const model = line.hostTriaged ? line.model : (line.model ?? process.env.RADOUB_MODEL?.trim());
   const costUsd = lineCostUsd({ ...line, ...(model ? { model } : {}) });
   const out = { ...line, ...(model ? { model } : {}), ...(costUsd !== undefined ? { costUsd } : {}) };
   appendFileSync(ledgerPath(), `${JSON.stringify(out)}\n`, { mode: 0o600 });

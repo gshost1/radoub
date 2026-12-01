@@ -18,7 +18,7 @@ import { addUsage } from "../lib/ledger.ts";
 import { lastSeen } from "../lib/observe.ts";
 import { waitingForCi } from "../lib/ci-wait.ts";
 import { operatorToken } from "../lib/operator.ts";
-import { runPoll } from "../lib/poll.ts";
+import { runPoll, settledByHost } from "../lib/poll.ts";
 import { notifyRun } from "../lib/notify.ts";
 import { findRunBySession, loadState, updateState } from "../lib/state.ts";
 import { OPERATOR_AUTH } from "../tools/push_fix.ts";
@@ -128,6 +128,8 @@ export default defineChannel<undefined, void, { address: string }>({
       }
       const result = await dryRunIntake({ action: "completed", workflow_run: workflowRun, repository }, botLogin());
       if ("ignored" in result) return new Response(`ignored: ${result.ignored}`, { status: 422 });
+      // An eval sees the same triage as a live run: nothing to diagnose, no model session.
+      if (await settledByHost(result.address, { triaged: [], errors: [] })) return Response.json({ address: result.address, triaged: true }, { status: 202 });
       waitUntil(
         from(result.address)
           .send(result.message, { auth: SERVICE_AUTH })
