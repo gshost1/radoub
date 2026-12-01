@@ -86,7 +86,8 @@ export function ledgerPath(): string {
 
 export function appendLedger(line: LedgerLine): void {
   mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  const model = line.model ?? process.env.RADOUB_MODEL?.trim();
+  // A run the host settled had no model; the configured one is not its model.
+  const model = line.hostTriaged ? line.model : (line.model ?? process.env.RADOUB_MODEL?.trim());
   const costUsd = lineCostUsd({ ...line, ...(model ? { model } : {}) });
   const out = { ...line, ...(model ? { model } : {}), ...(costUsd !== undefined ? { costUsd } : {}) };
   appendFileSync(ledgerPath(), `${JSON.stringify(out)}\n`, { mode: 0o600 });

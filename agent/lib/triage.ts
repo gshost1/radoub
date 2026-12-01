@@ -40,25 +40,34 @@ export function codeErrors(log: string): string[] {
   return errorLines(log, 0, 1000).filter((line) => !CANCEL_LINE.test(line));
 }
 
+/** A failed job's log: the text, null when GitHub has none, undefined when it could not be read. */
+export type ReadLog = (jobId: number) => Promise<string | null | undefined>;
+
+/** More failed jobs than this: the model looks, rather than the host reading every log. */
+const MAX_JOBS = 20;
+
 /**
- * Pure: whether the host can settle this run without the model. `logs` holds each failed job's log:
- * a string, null when GitHub has none, undefined when it could not be read (then the model looks).
+ * Whether the host can settle this run without the model. Every failed job must be cancelled, with
+ * no log or with only GitHub's cancel lines in it. Logs are read one at a time, and the first job
+ * that needs the model decides. A failed (not cancelled) job always goes to the model, even with no
+ * log: GitHub can answer 404 before a fresh log is ready.
  */
-export function triage(jobs: TriageJob[], logs: ReadonlyMap<number, string | null | undefined>): Triage {
+export async function triage(jobs: TriageJob[], readLog: ReadLog): Promise<Triage> {
   const { failed } = selectFailedJobs(jobs);
   if (failed.length === 0) return { kind: "model", reason: "no failed job" };
+  const real = failed.find((job) => job.conclusion !== "cancelled");
+  if (real) return { kind: "model", reason: `${real.name} failed (${real.conclusion})` };
+  if (failed.length > MAX_JOBS) return { kind: "model", reason: `${failed.length} failed jobs` };
   const quiet: QuietJob[] = [];
   for (const job of failed) {
-    const log = logs.get(job.id);
+    const log = await readLog(job.id);
     if (log === undefined) return { kind: "model", reason: `the log of ${job.name} could not be read` };
     if (log === null || !log.trim()) {
       quiet.push({ name: job.name, conclusion: job.conclusion, why: "no log" });
       continue;
     }
-    if (job.conclusion !== "cancelled") return { kind: "model", reason: `${job.name} failed with a log (${job.conclusion})` };
     if (/exceeded the maximum execution time/i.test(log)) return { kind: "model", reason: `${job.name} hit its time limit` };
-    const errors = codeErrors(log);
-    if (errors.length) return { kind: "model", reason: `${job.name} was cancelled, but its log shows errors` };
+    if (codeErrors(log).length) return { kind: "model", reason: `${job.name} was cancelled, but its log shows errors` };
     quiet.push({ name: job.name, conclusion: job.conclusion, why: "cancelled, no error in its log" });
   }
   return { kind: "host", jobs: quiet };
@@ -66,27 +75,43 @@ export function triage(jobs: TriageJob[], logs: ReadonlyMap<number, string | nul
 
 const MAX_JOB_PAGES = 3;
 
-/** Reads the run's jobs and the logs of its failed jobs, and decides. Any doubt: the model. */
-export async function triageRun(address: string): Promise<Triage> {
-  const run = getRun(address);
-  // CI on radoub's own fix is a follow-up in a session that exists already; it is not triaged.
-  if (run.ciRun) return { kind: "model", reason: "CI on a fix" };
+/** The run a red-run candidate is about, before anything is recorded for it. */
+export interface TriageTarget {
+  repo: string;
+  runId: number;
+  attempt: number;
+}
+
+/** Reads the run's jobs and, as needed, the logs of its failed jobs, and decides. Any doubt: the model. */
+export async function triageRun(target: TriageTarget): Promise<Triage> {
+  const { repo, runId, attempt } = target;
   const jobs: TriageJob[] = [];
   for (let page = 1; page <= MAX_JOB_PAGES; page++) {
-    const { jobs: batch } = await gh<{ jobs: TriageJob[] }>(run.repo, "GET", `/repos/${run.repo}/actions/runs/${run.runId}/attempts/${run.attempt}/jobs?per_page=100&page=${page}`);
+    const { jobs: batch } = await gh<{ jobs: TriageJob[] }>(repo, "GET", `/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100&page=${page}`);
     jobs.push(...batch);
     if (batch.length < 100) break;
   }
-  const logs = new Map<number, string | null | undefined>();
-  for (const job of selectFailedJobs(jobs).failed) {
+  return triage(jobs, async (id) => {
     try {
-      logs.set(job.id, await jobLog(run.repo, job.id));
+      return await jobLog(repo, id);
     } catch (error) {
-      // Only GitHub saying there is no log counts as none; a failed download is a doubt.
-      logs.set(job.id, /: (404|410)$/.test(String((error as Error).message)) ? null : undefined);
+      // Only a 404 says there is no log. A 410 (past retention) or a failed download is a doubt.
+      return /: 404$/.test(String((error as Error).message)) ? null : undefined;
     }
-  }
-  return triage(jobs, logs);
+  });
+}
+
+/**
+ * Pure: a rerun refusal, as people read it. requestRerun words its reasons for the model ("Suggest
+ * a rerun in the report."); the report keeps only what happened.
+ */
+export function refusalForPeople(reason: string): string {
+  return reason
+    .replace(/: diagnose (it|those)( instead)?(, or suggest a rerun)?\./i, ".")
+    .split(/(?<=\.)\s+/)
+    .filter((sentence) => !/^(Suggest|Say in the report|Push nothing|Diagnose)/i.test(sentence.trim()))
+    .join(" ")
+    .trim();
 }
 
 /** Pure: the report's diagnosis for a run the host settled. */
@@ -96,7 +121,7 @@ export function hostDiagnosis(jobs: QuietJob[], rerun: { requested: true; attemp
     "",
     ...jobs.map((job) => `- \`${job.name.replace(/`/g, "'")}\` (${job.conclusion ?? "no conclusion"}): ${job.why}`),
     "",
-    rerun.requested ? `radoub reran the failed jobs as attempt ${rerun.attempt}; the result is added below.` : `A rerun is suggested. radoub did not start one: ${rerun.reason}`,
+    rerun.requested ? `radoub reran the failed jobs as attempt ${rerun.attempt}; the result is added below.` : `A rerun is suggested. radoub did not start one: ${refusalForPeople(rerun.reason)}`,
   ].join("\n");
 }
 
@@ -122,6 +147,7 @@ export async function settleByHost(address: string, jobs: QuietJob[]): Promise<s
     r.hostTriaged = true;
   });
   await settleOutcome(address);
+  // Only once settled: a run that falls back to the model gets its own notices.
   if (!run.dryRun) notifyRun(address, { kind: "report", summary });
   return where;
 }

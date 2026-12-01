@@ -12,7 +12,7 @@ import { MODEL_PROBE_ADDRESS, modelProbeMayClose, pollFinished, pollPlan, probeS
 import { sendModelProbe, type ModelProbe } from "./probe.ts";
 import { rerunVerdict, settleRerun, waitingReruns } from "./rerun.ts";
 import { loadState, updateState } from "./state.ts";
-import { settleByHost, triageRun } from "./triage.ts";
+import { settleByHost, triageRun, type Triage, type TriageTarget } from "./triage.ts";
 
 /** Delivers a message to the session at `address`, creating it if needed. */
 export type Send = (address: string, message: string) => Promise<void>;
@@ -192,11 +192,25 @@ async function probeModel(probe: ModelProbe, summary: PollSummary): Promise<void
  * Settles a red run on the host when its failed jobs have nothing to diagnose (lib/triage.ts).
  * False sends it to the model, as before: any doubt, and any failure along the way, does.
  */
-export async function settledByHost(address: string, summary: Pick<PollSummary, "triaged" | "errors">): Promise<boolean> {
+/** Reading jobs and logs for triage: past this, the model takes the run. */
+const TRIAGE_TIMEOUT_MS = 2 * 60_000;
+
+/** Whether the host can settle a red run (lib/triage.ts). Any failure or timeout: the model. */
+export async function triageFor(target: TriageTarget): Promise<Triage> {
   try {
-    const verdict = await triageRun(address);
+    return await within(triageRun(target), TRIAGE_TIMEOUT_MS, `triage of ${target.repo}#${target.runId}`);
+  } catch (error) {
+    console.error("poll: triage failed; the model takes the run", target.repo, target.runId, error);
+    return { kind: "model", reason: "triage failed" };
+  }
+}
+
+export async function settledByHost(address: string, summary: Pick<PollSummary, "triaged" | "errors">, known?: Triage): Promise<boolean> {
+  try {
+    const run = loadState().runs[address];
+    if (!run) return false;
+    const verdict = known ?? (await triageFor(run));
     if (verdict.kind !== "host") return false;
-    if (!loadState().runs[address]?.dryRun) notifyRun(address, { kind: "started" });
     await settleByHost(address, verdict.jobs);
   } catch (error) {
     console.error("poll: host triage failed; the model takes the run", address, error);
@@ -317,7 +331,9 @@ async function tick(send: Send, probe: ModelProbe): Promise<PollSummary> {
           if (candidate.kind === "investigate" && old.has(run.id)) continue;
           // During an outage only a fresh investigation can be the probe; CI results wait.
           if (plan.mode === "probe" && candidate.kind !== "investigate") continue;
-          if (candidate.kind === "investigate" && plan.mode === "all" && inFlight() >= config.maxInFlight) {
+          // Decided before the in-flight cap: a run the host settles takes no model session.
+          const verdict = candidate.kind === "investigate" ? await triageFor(candidate.decision) : undefined;
+          if (candidate.kind === "investigate" && verdict?.kind !== "host" && plan.mode === "all" && inFlight() >= config.maxInFlight) {
             // Not recorded, so the next poll sees it again. The catch-up window stays open.
             complete = false;
             continue;
@@ -327,7 +343,7 @@ async function tick(send: Send, probe: ModelProbe): Promise<PollSummary> {
           const item = await accept(candidate);
           if ("ignored" in item) continue;
           // Nothing to diagnose: settled on the host, and it does not count as the probe.
-          if (candidate.kind === "investigate" && (await settledByHost(item.address, summary))) continue;
+          if (candidate.kind === "investigate" && verdict?.kind === "host" && (await settledByHost(item.address, summary, verdict))) continue;
           console.log(plan.mode === "probe" ? "poll: probing with" : "poll: dispatching", item.address);
           const sent = await dispatch(item, () => (candidate.kind === "investigate" ? forget(item.address) : releaseFollowup(item.address)), summary.dispatched);
           // The run's thread opens now, in Slack and on the board, not only once there is a report.

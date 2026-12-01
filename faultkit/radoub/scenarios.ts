@@ -473,7 +473,11 @@ const hostTriageNoModel = scenario({
     });
     ctx.check("the green rerun closes the report", world.reportsFor(address)[0]?.state === "closed");
     const line = world.ledger().filter((l) => l.runId === lost.id).at(-1) as (LedgerLineSeen & { outcome: string }) | undefined;
-    ctx.check("the ledger has it as no-fix, host-triaged, 0 tokens, 0 turns", line?.outcome === "no-fix" && line.hostTriaged === true && line.tokens?.input === 0 && line.tokens.output === 0 && line.turns === 0, JSON.stringify(line ?? null));
+    ctx.check(
+      "the ledger has it as no-fix, host-triaged, 0 tokens, 0 turns, and no model",
+      line?.outcome === "no-fix" && line.hostTriaged === true && line.tokens?.input === 0 && line.tokens.output === 0 && line.turns === 0 && line.model === undefined,
+      JSON.stringify(line ?? null),
+    );
 
     const hung = world.gh.addFailedRun({ jobConclusion: "cancelled", workflow_id: 81, log: "Run npm test\n##[error]The job running on runner r1 has exceeded the maximum execution time of 30 minutes." });
     const hungAddress = world.address(hung);
@@ -484,7 +488,7 @@ const hostTriageNoModel = scenario({
   },
 });
 
-type LedgerLineSeen = { hostTriaged?: boolean; tokens?: { input: number; output: number }; turns?: number };
+type LedgerLineSeen = { hostTriaged?: boolean; tokens?: { input: number; output: number }; turns?: number; model?: string };
 
 /** Polls each time the outage's next probe is due, until `done`. Polling earlier only spends the operator budget. */
 async function pollProbesUntil(world: World, what: string, done: () => boolean, timeoutMs = 240_000): Promise<number> {

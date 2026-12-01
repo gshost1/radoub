@@ -161,7 +161,8 @@ export async function intake(ev: WorkflowRunEvent, botLogin: string): Promise<Di
 export function forget(address: string): Promise<void> {
   return updateState((s) => {
     const run = s.runs[address];
-    if (run && !run.issueNumber && run.fixShas.length === 0 && !run.sessionId) delete s.runs[address];
+    // A run with a rerun (the host's triage asked for one) keeps its record: the rerun is radoub's own.
+    if (run && !run.issueNumber && run.fixShas.length === 0 && !run.sessionId && !run.rerun) delete s.runs[address];
   });
 }
 
