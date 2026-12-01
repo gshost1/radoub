@@ -102,11 +102,11 @@ export interface RunRecord {
     /** The patch as the host's git shows it, for the report a person reads. */
     shown?: string;
     at: string;
+    /** The host's own rerun of the test command (lib/witness.ts). `verification` above already accounts for it. */
+    witness?: Witness;
   };
-  /** The verification the host recorded for the latest proposal: the model's claim, lowered when the host rerun did not bear it out. */
-  hostVerification?: string;
-  /** The host's own rerun of the latest proposal's test command (lib/witness.ts). */
-  witness?: Witness;
+  /** The latest pushed fix as the host recorded it: its verification, and the host's rerun of it. */
+  pushedFix?: { verification: string; witness?: Witness };
   /** When push_fix last ran to an end (pushed, saved, refused or failed), or a person decided. */
   pushTriedAt?: string;
   /** The open approval request for the proposed fix, while the turn waits on a person. */
@@ -236,4 +236,12 @@ export function getRun(address: string): RunRecord {
 
 export function findRunBySession(state: State, sessionId: string): RunRecord | undefined {
   return Object.values(state.runs).find((r) => r.sessionId === sessionId);
+}
+
+/**
+ * The fix a report describes, as the host recorded it: the latest pushed one, or else the latest
+ * proposal (held, denied, or saved by a dry run). Its verification is the most a report may claim.
+ */
+export function recordedFix(run: RunRecord): { verification: string; witness?: Witness } | undefined {
+  return run.fixShas.length ? run.pushedFix : run.proposal;
 }

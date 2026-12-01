@@ -5,7 +5,7 @@ import { effectiveVerification, VERIFIED } from "../lib/guards.ts";
 import { settleOutcome } from "../lib/ledger.ts";
 import { reportBody, reportLabels, reportTitle, VERIFICATION, type Verification } from "../lib/report.ts";
 import { upsertRunReport } from "../lib/reports.ts";
-import { getRun, getRunFor, updateState } from "../lib/state.ts";
+import { getRun, getRunFor, recordedFix, updateState } from "../lib/state.ts";
 import { afterPendingPush, inRunOrder } from "../lib/run-lock.ts";
 import { notifyRun } from "../lib/notify.ts";
 
@@ -53,9 +53,10 @@ export default defineTool({
       }
       // The report says where a rerun happened: a macOS guest's is verified-macos-hosted.
       let verification = effectiveVerification(claimed, run.sandbox) as Verification;
-      // A report cannot claim more than the host recorded for the fix: a rerun that did not show
-      // fail-before, pass-after makes the fix unverified whatever the model writes here.
-      if (VERIFIED.has(verification) && run.hostVerification && !VERIFIED.has(run.hostVerification)) verification = "unverified";
+      // A report cannot claim more than the host recorded for the fix it describes: a rerun that did
+      // not show fail-before, pass-after keeps the fix at what the host recorded, whatever the model writes.
+      const recorded = recordedFix(run)?.verification;
+      if (VERIFIED.has(verification) && recorded && !VERIFIED.has(recorded) && recorded in VERIFICATION) verification = recorded as Verification;
       const title = reportTitle(run, summary);
       const body = reportBody(run, { diagnosis, verification, verificationNotes, failingTests });
       const labels = reportLabels(run, verification, flake, failingTests);

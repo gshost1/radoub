@@ -1,4 +1,5 @@
 import type { RunRecord } from "./state.ts";
+import { WITNESS_TIMEOUT_MS } from "./witness.ts";
 
 // One state-changing tool at a time per run, in the order the calls came in. A model may send
 // propose_fix, push_fix and write_report in one step (parallel tool use), and eve runs them at
@@ -52,8 +53,18 @@ export function pushPending(run: Pick<RunRecord, "proposal" | "approval" | "push
   return now - Date.parse(p.at) < 120_000;
 }
 
-/** Waits, at most `maxMs`, until no propose_fix is running and no push_fix is pending for the run. */
-export async function afterPendingPush(address: string, read: () => Parameters<typeof pushPending>[0], maxMs = 60_000): Promise<void> {
+/** A propose_fix runs the host's rerun of the test up to three times (lib/witness.ts). */
+const PROPOSING_MAX_MS = 3 * WITNESS_TIMEOUT_MS + 5 * 60_000;
+
+/**
+ * Waits until no propose_fix is running (at most PROPOSING_MAX_MS) and no push_fix is pending for
+ * the run (at most `maxMs`).
+ */
+export async function afterPendingPush(address: string, read: () => Parameters<typeof pushPending>[0], maxMs = 60_000, proposingMaxMs = PROPOSING_MAX_MS): Promise<void> {
   const start = Date.now();
-  while (Date.now() - start < maxMs && (proposing().has(address) || pushPending(read()))) await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  const waiting = () => {
+    const elapsed = Date.now() - start;
+    return (elapsed < proposingMaxMs && proposing().has(address)) || (elapsed < maxMs && pushPending(read()));
+  };
+  while (waiting()) await new Promise((resolve) => setTimeout(resolve, POLL_MS));
 }

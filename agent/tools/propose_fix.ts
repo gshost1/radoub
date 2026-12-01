@@ -5,12 +5,12 @@ import { dirname } from "node:path";
 import { defineTool } from "eve/tools";
 import { z } from "zod";
 
-import { inspectPatch, workDir } from "../lib/git.ts";
+import { git, inspectPatch, workDir } from "../lib/git.ts";
 import { checkFixPaths, effectiveVerification, holdReasons, VERIFIED } from "../lib/guards.ts";
 import { MAX_SHOWN_PATCH } from "../lib/report.ts";
 import { getRunFor, updateState } from "../lib/state.ts";
 import { inRunOrder, markProposing } from "../lib/run-lock.ts";
-import { judgeWitness, runWitness, type Witness } from "../lib/witness.ts";
+import { failedForReal, judgeWitness, runWitness, type Witness } from "../lib/witness.ts";
 
 const MAX_PATCH_BYTES = 2 * 1024 * 1024;
 
@@ -68,18 +68,28 @@ export default defineTool({
       // The model's "verified" is checked by running its test command on the host's terms.
       let witness: Witness | undefined;
       let witnessReasons: string[] = [];
+      let lowered = false;
       if (testCommand?.trim()) {
-        witness = await runWitness(sandbox, { patch, patchSha256, command: testCommand.trim(), hash: sha256 });
-        const judged = judgeWitness(witness);
-        witnessReasons = judged.reasons;
+        // "Without the fix" must mean the commit the fix goes on, not wherever the model moved HEAD.
+        const base = await git(workDir(address), ["rev-parse", `${run.lastPushedSha ?? run.sha}^{tree}`]);
+        const head = await sandbox.run({ command: "cd repo && git rev-parse 'HEAD^{tree}'" });
+        if (head.exitCode !== 0 || head.stdout.trim() !== base) {
+          witnessReasons = ["host rerun: skipped, the sandbox's HEAD is not the commit the fix goes on"];
+        } else {
+          witness = await runWitness(sandbox, { patch, patchSha256, command: testCommand.trim(), hash: sha256 });
+          const judged = judgeWitness(witness, patch);
+          witnessReasons = judged.reasons;
+          lowered = !judged.verified;
+        }
+        if (!witness) lowered = true;
         // Only ever lowered: a model that says unverified knows something the rerun cannot.
-        if (VERIFIED.has(verification) && !judged.verified) verification = "unverified";
+        if (lowered && VERIFIED.has(verification)) verification = "unverified";
       }
 
       // Judged twice: on the host's rendering, and on the raw patch, so neither can hide from the other.
       const judged = [...holdReasons(seen.diff, verification, seen.files), ...holdReasons(patch, verification, seen.files)];
-      // A failed host rerun says why it is unverified; the general line would only repeat it.
-      const reasons = [...new Set([...witnessReasons, ...(witnessReasons.length ? judged.filter((r) => !r.startsWith("unverified:")) : judged)])];
+      // A host rerun that lowered the claim says why; the general "unverified" line would only repeat it.
+      const reasons = [...new Set([...witnessReasons, ...(lowered ? judged.filter((r) => !r.startsWith("unverified:")) : judged)])];
       // Once a fix of this run was held, the model's own "verified" is not enough any more.
       if (run.guarded && reasons.length === 0) reasons.push("an earlier fix of this run was held for a person");
       const held = reasons.length > 0 && !run.dryRun;
@@ -92,11 +102,7 @@ export default defineTool({
       writeFileSync(patchPath, patch, { mode: 0o600 });
       await updateState((s) => {
         const r = s.runs[address]!;
-        r.proposal = { message: message.trim(), verification, files: seen.files, reasons, patchPath, patchSha256, shown: seen.diff, at: new Date().toISOString() };
-        // The report states what the host saw, for the latest proposal only.
-        r.hostVerification = verification;
-        if (witness) r.witness = witness;
-        else delete r.witness;
+        r.proposal = { message: message.trim(), verification, files: seen.files, reasons, patchPath, patchSha256, shown: seen.diff, at: new Date().toISOString(), ...(witness ? { witness } : {}) };
       });
       return {
         files: seen.files,
@@ -113,7 +119,7 @@ export default defineTool({
 /** What the model hears about the host's rerun: exit codes, and the output where it went wrong. */
 function hostRerun(witness: Witness) {
   const show = (step: Witness["before"], expected: "fail" | "pass") => {
-    const ok = expected === "fail" ? step.exitCode !== 0 && step.exitCode !== null : step.exitCode === 0;
+    const ok = expected === "fail" ? failedForReal(witness.command, step) : step.exitCode === 0;
     return { exitCode: step.exitCode, ...(ok ? {} : { outputTail: step.tail }) };
   };
   return {
